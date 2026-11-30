@@ -138,7 +138,7 @@ The bar along the bottom has the gear menu, then **Back**, which queues a return
 
 The top bar shows:
 - **Beat flash:** dots that light up on each beat, with the first beat of the bar in green. A larger version sits above the song title in the Performance view. You can turn it off in the gear menu.
-- **Set timer and clock:** time since the first Play of the set, time left in the set (the rest of this song plus every song still to come, skipped songs excluded) and the time of day. With a **must end by** time set, it also shows how far over (red, `+`) or under (green, `−`) the set is projected to finish. Reset the set timer from the setlist menu.
+- **Must end by:** when a setlist has a must-end-by time (set in the setlist menu), the Setlist view shows, under the setlist name, how far over or under the set is projected to finish. The top bar has no clock or time-left display, to keep the screen clear.
 - **Jump to song** (🔍, or `⌘K` / `Ctrl+K` / `/`): type part of a title, then press Enter or tap. It follows the jump mode: while playing, the song is queued, and when stopped it's set up ready to play.
 
 Everything else is in the **gear menu**:

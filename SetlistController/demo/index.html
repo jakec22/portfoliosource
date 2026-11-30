@@ -197,8 +197,8 @@
   .icon { width: 40px; height: 38px; border-radius: 0; display: grid; place-items: center; color: var(--dim); flex: none; }
   .icon:hover { background: var(--panel); color: var(--text); }
   .icon svg { width: 20px; height: 20px; }
-  .now-clock { color: var(--text); font-weight: 650; }
-  .settime b { color: var(--text); font-weight: 600; }
+  #setPace { font-family: var(--mono); font-size: 13px; color: var(--dim); margin-top: 2px; }
+  #setPace:empty { display: none; }
   .over { color: var(--stop); font-weight: 650; }
   .under { color: var(--accent); font-weight: 650; }
 
@@ -291,7 +291,6 @@
   .gapl input { width: 4.5em !important; height: 40px !important; font-size: 16px; background: var(--panel); border: 1px solid var(--line); border-radius: 0; padding: 6px 8px; }
   .now .sec.count { color: var(--queue); }
 
-  @media (max-width: 420px) { .now-clock { display: none; } }
   @media (max-width: 560px) {
     .hide-sm { display: none; }
     .top { gap: 8px; }
@@ -314,7 +313,7 @@
     font-family: var(--display); font-stretch: 112%; text-transform: uppercase; letter-spacing: 0.06em;
   }
   .now .pos, .times, #setSummary, .row .d, .divider .d, .divider span, .note, .status, .clock, .mixhead .sub, .pcolive .kind, .pcolive .msg,
-  .search .hint, .search li .tag, .opt small, .now .notes, .next .h, .empty, .mixempty, .pco .msg, .pco .it .how, .keys, .settime, .now-clock {
+  .search .hint, .search li .tag, .opt small, .now .notes, .next .h, .empty, .mixempty, .pco .msg, .pco .it .how, .keys {
     font-family: var(--mono); letter-spacing: 0; text-transform: none;
   }
 
@@ -435,8 +434,6 @@
     <button class="icon" id="searchBtn" aria-label="Jump to song" title="Jump to song (⌘K or /)"><svg viewBox="0 0 24 24"><path d="M10 3a7 7 0 0 1 5.6 11.2l5.1 5.1-1.4 1.4-5.1-5.1A7 7 0 1 1 10 3Zm0 2a5 5 0 1 0 0 10 5 5 0 0 0 0-10Z"/></svg></button>
     <div class="beats hide-sm" id="beatsTop" aria-hidden="true"></div>
     <div class="status">
-      <span class="settime" id="setTime"></span>
-      <span class="now-clock" id="nowClock"></span>
       <span class="hide-sm" id="tempo"></span><span class="dot" id="dot" title="Connection to Live"></span>
     </div>
   </header>
@@ -446,7 +443,7 @@
   <main>
     <section class="view setlist" aria-label="Setlist">
       <div class="sethead">
-        <div><button class="setpick" id="setPick" aria-haspopup="dialog"><span id="setName">Main</span><svg viewBox="0 0 24 24"><path d="M7.4 8.6 12 13.2l4.6-4.6L18 10l-6 6-6-6z"/></svg></button><div id="setSummary"></div></div>
+        <div><button class="setpick" id="setPick" aria-haspopup="dialog"><span id="setName">Main</span><svg viewBox="0 0 24 24"><path d="M7.4 8.6 12 13.2l4.6-4.6L18 10l-6 6-6-6z"/></svg></button><div id="setSummary"></div><div id="setPace"></div></div>
         <button class="addpad" id="addPadBtn" hidden>+ Click &amp; pad song</button>
         <button id="doneBtn" hidden>Done</button>
       </div>
@@ -519,7 +516,6 @@
     <hr>
     <h2>This setlist must end by</h2>
     <div class="row2"><input type="time" id="targetInput" aria-label="Must end by"><button type="button" id="clearTarget">Clear</button></div>
-    <div class="row2"><button type="button" id="resetTimer">Reset set timer</button></div>
     <hr>
     <h2>Live set for this setlist</h2>
     <div id="liveSetBox" class="lsbox"></div>
@@ -2798,7 +2794,6 @@ ready.then(() => {
       return send({ type: 'deleteSetlist' });
     }
     if (el('#clearTarget')) { $('targetInput').value = ''; return send({ type: 'setTarget', time: null }); }
-    if (el('#resetTimer')) return send({ type: 'resetSetTimer' });
     if (el('#pcoLoad')) { openPanel('pco'); return pcoStep('types', { name: null }); }
     if (el('#pcoUpdate')) { openPanel('pco'); return pcoStep('review', { st: st.plan.serviceTypeId, plan: st.plan.planId, name: st.activeSetlist }); }
     if (el('#pcoClose')) return openPanel(null);
@@ -3150,15 +3145,14 @@ ready.then(() => {
     });
   }
 
+  // Only when the setlist has a "must end by" time: projected over/under, shown
+  // under the setlist name (the top bar stays clear).
   function renderClock() {
     renderCountdown();
     const now = new Date(Date.now() + clockOffset);
-    $('nowClock').textContent = hhmm(now);
     if (!st) return;
     const left = setTimeLeft(st);
     const parts = [];
-    if (st.setStartedAt) parts.push(`<span class="hide-sm">Set <b>${clock((now - st.setStartedAt) / 1000)}</b> ·</span>`);
-    parts.push(`<b>${clock(left)}</b> left`);
     if (st.targetEnd) {
       const [h, m] = st.targetEnd.split(':').map(Number);
       // The finish time is the next one at or after the set began (or now, before
@@ -3167,9 +3161,9 @@ ready.then(() => {
       const target = new Date(base); target.setHours(h, m, 0, 0);
       if (target < base - 3600e3) target.setDate(target.getDate() + 1);
       const diff = (now.getTime() + left * 1000 - target) / 1000; // + over, − under
-      parts.push(`<span class="${diff > 30 ? 'over' : 'under'}" title="Projected end vs ${hhmm(target)}">${diff > 0 ? '+' : '−'}${clock(Math.abs(diff))}</span>`);
+      parts.push(`Must end by ${hhmm(target)} · <span class="${diff > 30 ? 'over' : 'under'}">${diff > 0 ? `${clock(diff)} over` : `${clock(-diff)} under`}</span>`);
     }
-    $('setTime').innerHTML = parts.join(' ');
+    $('setPace').innerHTML = parts.join(' ');
   }
   setInterval(renderClock, 1000);
 
