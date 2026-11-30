@@ -87,6 +87,38 @@ Each setlist remembers its own Live set (saved in `setlist.json`), so for next w
 
 What it can't do: add songs to the new set for you. Live's remote control can't import songs from other sets. The app only copies the master into its own folder and only opens `.als` files it created.
 
+### Voice cues
+
+The app speaks the next section through Live, in your in-ears, one bar before each change. It says the section name on beat 1 and then counts the rest of the bar: "Chorus, 2, 3, 4". In 3/4 that's "Verse, 2, 3", and in 6/8 the count is in dotted beats ("Bridge, 2").
+
+Unlike a cues track in the arrangement, it follows what's really going to happen:
+- **Queued sections or songs:** the cue names what you queued. Change the queue during the bar before the cue and it's rewritten in time.
+- **Loops:** the looped section is announced again before each repeat. When you release the loop or queue out, the cue names what comes next.
+- **Play into next song:** the next song's first section is announced. A Count In carries its own count, so there's no cue into it; the count-in bar announces the section after it.
+- **A song that stops at its END** gets no cue.
+
+**Setup in Live (once, in the master Live set):**
+1. Make your cue words a **Drum Rack on a MIDI track named `Cues`**, routed to your in-ears. Your cues are one static audio track, so slice it: put the audio clip in Arrangement or Session, right-click it, choose **Slice to New MIDI Track**, then trim each pad to a single word.
+2. Put each word on its note (C1 = 36):
+
+   | Note | Cue | Note | Cue | Note | Cue |
+   |---|---|---|---|---|---|
+   | 36 C1 | Intro | 44 G#1 | Outro | 52 E2 | All In |
+   | 37 C#1 | Verse | 45 A1 | Turnaround | 53 F2 | Repeat |
+   | 38 D1 | Pre-Chorus | 46 A#1 | Ending | 54 F#2 | Last Time |
+   | 39 D#1 | Chorus | 47 B1 | Breakdown | 55 G2 | Key Change |
+   | 40 E1 | Bridge | 48 C2 | Refrain | 56 G#2 | Post-Chorus |
+   | 41 F1 | Instrumental | 49 C#2 | Vamp | 57 A2 | Solo |
+   | 42 F#1 | Interlude | 50 D2 | Build | | |
+   | 43 G1 | Tag | 51 D#2 | Down | 60–71 C3–B3 | counts 1–12 |
+
+   If your slices are on other notes, create `cues.json` next to the code with just the ones that differ, for example `{ "Chorus": 40, "2": 61 }`, and restart `npm start`.
+3. Leave the Cues track's first two clip slots free. The app creates and rewrites two short MIDI clips there. They play once, aren't looped, and are set to launch on the next bar line, so the timing comes from Live, not the network.
+
+Section names map to cue words automatically: "Verse 2" → Verse, "PRE CHORUS" → Pre-Chorus. A name with no matching word (for example "Synth Riff") gets just the count, "1, 2, 3, 4". Turn cues on or off in the gear menu with **Voice cues**. The gear menu and `npm run probe` show whether the Cues track was found.
+
+A cue needs about a bar of warning. A change decided less than a bar before it happens (a jump on a short quantize step, or a section shorter than a bar) may get no cue.
+
 ### Click & pad songs
 
 For songs that aren't in your Ableton arrangement, a click & pad song plays Live's own metronome at the song's tempo and time signature, with a pad in the song's key. Everything comes out of Live, through your usual routing.

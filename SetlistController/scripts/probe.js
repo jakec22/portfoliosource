@@ -77,6 +77,8 @@ sock.bind(Number(process.env.LISTEN_PORT || 11001), async () => {
     const meters = r ? r.args.filter((x) => typeof x === 'string' && /\d{1,2}\s*\/\s*\d{1,2}/.test(x)) : [];
     say(meters.length > 0, `Click track found (track ${clickIdx + 1}). Meter clips: ${meters.join(', ') || 'none. Name clips like 4/4 or 6/8'}`);
   }
+  const cuesIdx = names.findIndex((n) => typeof n === 'string' && /^\s*cues?\s*$/i.test(n));
+  say(cuesIdx >= 0, cuesIdx >= 0 ? `Cues track found (track ${cuesIdx + 1})` : 'No "Cues" track: voice cues will be off (see README, Voice cues)');
   const hasArea = cues.some((x, i) => i % 2 === 0 && /^\s*click\s*(&|and|\+)?\s*pads?\s*$/i.test(x));
   say(hasArea, hasArea ? '"Click & Pad" locator found' : 'No "Click & Pad" locator (click & pad songs will use the last END, if it is the last locator)');
   const [met] = (await ask('metronome')) || [];

@@ -531,6 +531,7 @@
     <button class="opt" role="switch" data-opt="lock"><span>Lock<small>Tapping songs and sections does nothing</small></span><svg class="ck" viewBox="0 0 24 24"><path d="m9 16.2-4.2-4.2-1.4 1.4L9 19 21 7l-1.4-1.4z"/></svg></button>
     <hr>
     <button class="opt" role="switch" id="pcoFollowOpt"><span>Follow PCO Live<small>Shows where Planning Center LIVE is. Display only: it never starts, stops or queues anything.</small></span><svg class="ck" viewBox="0 0 24 24"><path d="m9 16.2-4.2-4.2-1.4 1.4L9 19 21 7l-1.4-1.4z"/></svg></button>
+    <button class="opt" role="switch" id="cuesOpt"><span>Voice cues<small>Says the next section and counts in, one bar before each change. Plays from the Cues track in Live.</small></span><svg class="ck" viewBox="0 0 24 24"><path d="m9 16.2-4.2-4.2-1.4 1.4L9 19 21 7l-1.4-1.4z"/></svg></button>
     <div class="opt" id="padRig" role="note"></div>
     <button class="opt" id="editOpt"><span>Edit setlist<small>Order, skip, notes, what happens at the end</small></span></button>
     <!-- demo-slot -->
@@ -650,6 +651,7 @@
     if (el('[data-jump]')) { prefs.jump = el('[data-jump]').dataset.jump; return savePrefs(); }
     if (el('[data-opt]')) { const k = el('[data-opt]').dataset.opt; prefs[k] = !prefs[k]; listKey = ''; savePrefs(); return st && render(st); }
     if (el('#editOpt')) { setMenu(false); return setEditing(true); }
+    if (el('#cuesOpt')) return st && send({ type: 'cuesOn', on: !st.cues.on });
     if (el('#pcoFollowOpt')) return st && send({ type: 'followPcoLive', on: !st.pcoFollow });
     if (el('#addPadBtn')) return send({ type: 'addPadSong', title: 'New song', after: st && st.songs[st.currentSong] ? st.songs[st.currentSong].id : undefined });
     if (el('[data-padel]')) {
@@ -813,7 +815,9 @@
     const hasArea = r.clickArea !== null && r.clickArea !== undefined;
     const hasTrack = r.track !== null && r.track !== undefined;
     const hasClick = r.clickTrack !== null && r.clickTrack !== undefined;
-    $('padRig').innerHTML = `<span>Click &amp; pad in Live<small>${hasArea ? '✓ Click &amp; Pad locator' : '✗ No “Click &amp; Pad” locator: add one after your last song'}<br>${hasClick ? `✓ Click track (${r.meters && r.meters.length ? r.meters.join(' ') : 'no meter clips yet'})` : '– No “Click” track: Live’s metronome is used'}<br>${hasTrack ? `✓ Pads track (${r.keys.length ? r.keys.join(' ') : 'no key clips yet'})` : '✗ No track named “Pads”'}</small></span>`;
+    const hasCues = s.cues && s.cues.track !== null && s.cues.track !== undefined;
+    $('cuesOpt').setAttribute('aria-checked', String(!!(s.cues && s.cues.on)));
+    $('padRig').innerHTML = `<span>Click &amp; pad in Live<small>${hasArea ? '✓ Click &amp; Pad locator' : '✗ No “Click &amp; Pad” locator: add one after your last song'}<br>${hasClick ? `✓ Click track (${r.meters && r.meters.length ? r.meters.join(' ') : 'no meter clips yet'})` : '– No “Click” track: Live’s metronome is used'}<br>${hasTrack ? `✓ Pads track (${r.keys.length ? r.keys.join(' ') : 'no key clips yet'})` : '✗ No track named “Pads”'}<br>${hasCues ? '✓ Cues track' : '– No “Cues” track: voice cues are off'}</small></span>`;
     $('loopBtn').disabled = isPad(song);
     $('loopBtn').setAttribute('aria-pressed', String(s.loop.on));
     const qPad = s.queued && s.queued.pad && s.songs.find((x) => x.id === s.queued.pad);

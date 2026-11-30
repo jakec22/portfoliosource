@@ -81,7 +81,7 @@ let fake;
 // The demo keeps the setlist in this browser instead of setlist.json.
 try { const saved = localStorage.getItem('demo-setlist'); if (saved) bridge.loadSetlist(JSON.parse(saved)); } catch {}
 bridge.on('setlist', (doc) => { try { localStorage.setItem('demo-setlist', JSON.stringify(doc)); } catch {} });
-const ready = createFakeLive({ tempo: 120, ...COUNT_IN_SET }).then((f) => { fake = f; return bridge.start(); });
+const ready = createFakeLive({ tempo: 120, cuesTrack: true, ...COUNT_IN_SET }).then((f) => { fake = f; return bridge.start(); });
 
 // Planning Center with sample plans (made-up songs), answered in the browser.
 const { createPcoClient } = require('./pco');
@@ -162,6 +162,7 @@ ${main.replace('<!-- demo-slot -->', simPanel)}
 {
 ${shims}
 ${mod('./songs', 'src/songs.js')}
+${mod('./cues', 'src/cues.js')}
 ${mod('./live', 'src/live.js')}
 ${mod('./pco', 'src/pco.js')}
 ${mod('./pco-routes', 'src/pco-routes.js')}

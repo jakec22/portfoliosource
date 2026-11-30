@@ -32,7 +32,9 @@ const COUNT_IN_SET = {
 // ignoreSetTime: behave like a Live that ignores direct playhead moves (for testing the fallback).
 // masterAddon: behave like AbletonOSC with the "master" add-on (npm run patch-abletonosc).
 // Without it, requests for track "master" get no reply, like real AbletonOSC.
-function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 4, log = false, cues = DEMO_SET.cues, songLength = DEMO_SET.songLength, ignoreSetTime = false, masterAddon = true } = {}) {
+// cuesTrack: add a "Cues" MIDI track; cue clips the bridge writes there are
+// recorded in song.cuesPlayed when Live would start them.
+function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 4, log = false, cues = DEMO_SET.cues, songLength = DEMO_SET.songLength, ignoreSetTime = false, masterAddon = true, cuesTrack = false } = {}) {
   const song = {
     playing: false,
     time: 0,
@@ -64,8 +66,12 @@ function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 
       { name: 'Vocals', color: 0xe553a0 },
       { name: 'BGVs', color: 0xb677c6 },
       { name: 'Tracks', color: 0x10a4ee },
+      ...(cuesTrack ? [{ name: 'Cues', color: 0xd4d4d0 }] : []),
     ].map((t) => ({ clips: [], volume: 0.85, panning: 0, mute: 0, solo: 0, ...t })),
     listening: new Set(), // 'track:prop'
+    slotClips: {}, // 'track:slot' -> { notes, looping, endMarker, launchQuant } (clips the bridge creates)
+    pendingClips: {}, // track -> { slot, at } waiting for the next bar line
+    cuesPlayed: [], // { at, words: [pitch…] } cue clips that started
     master: { name: 'Master', volume: 0.85, panning: 0 },
     playingClips: {}, // track index -> clip name
     backToArranger: false,
@@ -138,6 +144,23 @@ function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 
       const v = args[0];
       if (address === '/live/test') { reply('/live/test', ['ok']); continue; }
       // Track mixer: get / set / start_listen for volume, panning, mute, solo (+ get color)
+      // Clips the bridge creates and writes (the Cues track)
+      if (address === '/live/clip_slot/create_clip') { const k = `${args[0]}:${args[1]}`; if (!song.slotClips[k]) song.slotClips[k] = { notes: [], looping: true, endMarker: args[2], launchQuant: 0 }; continue; }
+      if (address === '/live/clip_slot/delete_clip') { delete song.slotClips[`${args[0]}:${args[1]}`]; continue; }
+      const cs = address.match(/^\/live\/clip\/set\/(looping|launch_quantization|end_marker|loop_end)$/);
+      if (cs) { const c = song.slotClips[`${args[0]}:${args[1]}`]; if (c) c[{ looping: 'looping', launch_quantization: 'launchQuant', end_marker: 'endMarker', loop_end: 'loopEnd' }[cs[1]]] = args[2]; continue; }
+      if (address === '/live/clip/remove/notes') { const c = song.slotClips[`${args[0]}:${args[1]}`]; if (c) c.notes = []; continue; }
+      if (address === '/live/clip/add/notes') {
+        const c = song.slotClips[`${args[0]}:${args[1]}`];
+        if (c) for (let i = 2; i + 4 < args.length + 1; i += 5) c.notes.push({ pitch: args[i], start: args[i + 1], duration: args[i + 2] });
+        continue;
+      }
+      if (address === '/live/clip_slot/fire' && song.slotClips[`${args[0]}:${args[1]}`]) {
+        // Launch quantization 1 Bar: starts on the next bar line (a later launch on the same track replaces it).
+        const bar = barBeats();
+        song.pendingClips[args[0]] = { slot: args[1], at: song.playing ? (Math.floor(song.time / bar + 1e-9) + 1) * bar : song.time };
+        continue;
+      }
       if (address === '/live/track/get/output_meter_level') {
         const t = trackOf(args[0]);
         if (t) reply(address, [args[0], osc.f(meterOf(args[0]))]);
@@ -213,6 +236,12 @@ function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 
       const step = Math.min(dt, 0.01);
       dt -= step;
       const next = song.time + step;
+      for (const [t, p] of Object.entries(song.pendingClips)) {
+        if (next < p.at) continue;
+        const c = song.slotClips[`${t}:${p.slot}`];
+        if (c) song.cuesPlayed.push({ at: p.at, notes: c.notes.map((n) => [n.pitch, n.start]) });
+        delete song.pendingClips[t];
+      }
       const loopEnd = song.loopStart + song.loopLength;
       if (song.pendingJump && next >= song.pendingJump.at) {
         song.jumps.push({ to: song.pendingJump.to, at: song.pendingJump.at });
@@ -237,5 +266,5 @@ function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 
 module.exports = { createFakeLive, DEMO_SET, COUNT_IN_SET };
 
 if (require.main === module) {
-  createFakeLive({ log: true, masterAddon: process.env.MASTER_ADDON !== '0', ...COUNT_IN_SET }).then(() => console.log('Fake Live listening on UDP 11000 (3 songs with count-ins, 120 BPM, 1 bar quantization)'));
+  createFakeLive({ log: true, masterAddon: process.env.MASTER_ADDON !== '0', cuesTrack: true, ...COUNT_IN_SET }).then(() => console.log('Fake Live listening on UDP 11000 (3 songs with count-ins, 120 BPM, 1 bar quantization)'));
 }

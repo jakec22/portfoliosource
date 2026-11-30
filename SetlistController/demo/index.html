@@ -533,6 +533,7 @@
     <button class="opt" role="switch" data-opt="lock"><span>Lock<small>Tapping songs and sections does nothing</small></span><svg class="ck" viewBox="0 0 24 24"><path d="m9 16.2-4.2-4.2-1.4 1.4L9 19 21 7l-1.4-1.4z"/></svg></button>
     <hr>
     <button class="opt" role="switch" id="pcoFollowOpt"><span>Follow PCO Live<small>Shows where Planning Center LIVE is. Display only: it never starts, stops or queues anything.</small></span><svg class="ck" viewBox="0 0 24 24"><path d="m9 16.2-4.2-4.2-1.4 1.4L9 19 21 7l-1.4-1.4z"/></svg></button>
+    <button class="opt" role="switch" id="cuesOpt"><span>Voice cues<small>Says the next section and counts in, one bar before each change. Plays from the Cues track in Live.</small></span><svg class="ck" viewBox="0 0 24 24"><path d="m9 16.2-4.2-4.2-1.4 1.4L9 19 21 7l-1.4-1.4z"/></svg></button>
     <div class="opt" id="padRig" role="note"></div>
     <button class="opt" id="editOpt"><span>Edit setlist<small>Order, skip, notes, what happens at the end</small></span></button>
     
@@ -888,6 +889,65 @@ function setlistFromPlan(name, plan, items, picks, liveSongs) {
 module.exports = { parseSongs, orderSongs, editSetlist, normalizeDoc, activeSetlist, normTitle, suggestMatches, setlistFromPlan, KEYS, keyRoot, cleanPad, newPadId, PAD_DEFAULTS, CLICK_AREA };
 
 });
+define("./cues", function (module, exports, require) {
+// Voice cues played by Live from a MIDI track named "Cues" (a Drum Rack of
+// spoken words). In the bar before each section change the bridge writes a
+// one-bar clip — the section name on beat 1, then the count for the rest of the
+// bar ("Chorus, 2, 3, 4") — and launches it with the clip's own 1-bar launch
+// quantization, so Live starts it exactly one bar before the change.
+
+// Drum Rack notes (C1 = 36). Override any of them with cues.json next to the code.
+const DEFAULT_MAP = {
+  Intro: 36, Verse: 37, 'Pre-Chorus': 38, Chorus: 39, Bridge: 40, Instrumental: 41,
+  Interlude: 42, Tag: 43, Outro: 44, Turnaround: 45, Ending: 46, Breakdown: 47,
+  Refrain: 48, Vamp: 49, Build: 50, Down: 51, 'All In': 52, Repeat: 53,
+  'Last Time': 54, 'Key Change': 55, 'Post-Chorus': 56, Solo: 57,
+  // Counts: "1" … "12"
+  ...Object.fromEntries(Array.from({ length: 12 }, (_, i) => [String(i + 1), 60 + i])),
+};
+
+const LEAD_IN = /^(count[\s-]*(in|off)?|click|pre[\s-]*roll|lead[\s-]*in|cue|metronome)$/i;
+const norm = (t) => String(t || '').toLowerCase().replace(/[^a-z]+/g, '');
+
+// "Verse 2" → Verse, "PRE CHORUS" → Pre-Chorus, "Count In" → null (no word),
+// "Synth Riff" → null when there's no cue sample for it.
+function cueWord(label, map = DEFAULT_MAP) {
+  const text = String(label || '').trim();
+  if (!text || LEAD_IN.test(text)) return null;
+  const words = Object.keys(map).filter((k) => !/^\d+$/.test(k)).sort((a, b) => norm(b).length - norm(a).length);
+  const n = norm(text.replace(/\d+/g, ' '));
+  return words.find((w) => n === norm(w)) || words.find((w) => n.startsWith(norm(w))) || null;
+}
+
+// Notes for one cue bar: [{ pitch, start, duration }] in beats (quarter notes).
+// Compound meters (6/8, 9/8, 12/8) count the dotted beats: 6/8 → "Chorus, 2".
+function cueNotes(label, sigNum, sigDen, map = DEFAULT_MAP) {
+  const compound = sigDen === 8 && sigNum % 3 === 0 && sigNum > 3;
+  const unit = compound ? 1.5 : 4 / sigDen;
+  const counts = compound ? sigNum / 3 : sigNum;
+  const word = cueWord(label, map);
+  const notes = [];
+  for (let k = 0; k < counts; k++) {
+    const pitch = k === 0 && word ? map[word] : map[String(k + 1)];
+    if (pitch !== undefined) notes.push({ pitch, start: k * unit, duration: Math.min(unit, 1) * 0.9 });
+  }
+  return { word, notes, length: (sigNum * 4) / sigDen };
+}
+
+function mergeMap(override) {
+  const out = { ...DEFAULT_MAP };
+  for (const [k, v] of Object.entries(override || {})) {
+    const n = Number(v);
+    if (Number.isInteger(n) && n >= 0 && n <= 127) out[k] = n;
+  }
+  return out;
+}
+
+const isLeadIn = (label) => LEAD_IN.test(String(label || '').trim());
+
+module.exports = { DEFAULT_MAP, cueWord, cueNotes, mergeMap, isLeadIn };
+
+});
 define("./live", function (module, exports, require) {
 // Talks to Ableton Live through the AbletonOSC remote script and keeps a live
 // picture of the transport + arrangement locators ("sections").
@@ -896,6 +956,7 @@ define("./live", function (module, exports, require) {
 const dgram = require('dgram');
 const EventEmitter = require('events');
 const osc = require('./osc');
+const { cueNotes, DEFAULT_MAP, isLeadIn } = require('./cues');
 const { parseSongs, orderSongs, editSetlist, normalizeDoc, activeSetlist, setlistFromPlan, cleanPad, newPadId, keyRoot, CLICK_AREA } = require('./songs');
 
 // Song.clip_trigger_quantization enum -> length in bars or beats (quarter notes).
@@ -931,6 +992,9 @@ class LiveBridge extends EventEmitter {
     this.endHandled = null; // song id whose end has already been acted on
     this.jumpInFlightUntil = 0; // wall-clock ms; a sent jump hasn't landed yet
     this.padClips = {}; // key -> clip slot index on the Pads track
+    this.cueMap = DEFAULT_MAP; // cue word / count -> Drum Rack note
+    this.cueSlot = 0; // the two clip slots on the Cues track take turns
+    this.cueArmed = null; // { key, slot } the cue already launched for the coming change
     this.clickClips = {}; // '6/8' -> clip slot index on the Click track
     this.saved = null; // Live's tempo / time signature / metronome before a click & pad song
     this.clickCue = null; // cue index of the Click & Pad locator
@@ -979,6 +1043,8 @@ class LiveBridge extends EventEmitter {
       // What the Live set offers for click & pad songs.
       // track: Pads track index; clickTrack: Click track index; meters: click clips found
       padRig: { track: null, keys: [], clickTrack: null, meters: [], clickArea: null }, // clickArea: beat of the Click & Pad locator
+      // Voice cues from the "Cues" MIDI track: next = { label, word, at } (at = beat the cue starts)
+      cues: { on: true, track: null, next: null },
       currentSong: -1,
       nextSong: -1,
       queued: null, // { index, keepLoop }
@@ -1065,6 +1131,7 @@ class LiveBridge extends EventEmitter {
         this._updateCurrent();
         this._checkQueue();
         this._checkSongEnd();
+        this._checkCues();
         break;
       case GET('is_playing'):
         if (!v && s.pad && s.pad.playing && Date.now() < this.padSettleUntil) break; // still starting up
@@ -1096,6 +1163,8 @@ class LiveBridge extends EventEmitter {
         const find = (re) => { const i = args.findIndex((n) => typeof n === 'string' && re.test(n)); return i >= 0 ? i : null; };
         const track = find(/^\s*pads?\s*$/i);
         const clickTrack = find(/^\s*click(\s*track)?\s*$/i);
+        const cuesTrack = find(/^\s*cues?\s*$/i);
+        if (cuesTrack !== s.cues.track) { s.cues = { ...s.cues, track: cuesTrack }; if (cuesTrack !== null) this._setupCueClips(); }
         s.padRig = { ...s.padRig, track, clickTrack };
         this._mixerTracks(args);
         if (track === null) { this.padClips = {}; s.padRig.keys = []; }
@@ -1315,6 +1384,75 @@ class LiveBridge extends EventEmitter {
     }
   }
 
+  // ---- voice cues ----
+  setCueMap(map) { this.cueMap = map; }
+
+  // Two empty MIDI clips on the Cues track: not looped, and launched on the next
+  // bar line whatever Live's global quantization is (1 Bar = 5).
+  _setupCueClips() {
+    const t = this.state.cues.track;
+    for (const slot of [0, 1]) {
+      this.send('/live/clip_slot/delete_clip', [t, slot]);
+      this.send('/live/clip_slot/create_clip', [t, slot, osc.f(4)]);
+      this.send('/live/clip/set/looping', [t, slot, 0]);
+      this.send('/live/clip/set/launch_quantization', [t, slot, 5]);
+    }
+    this.cueArmed = null;
+  }
+
+  // What the coming change goes to: a queued section, the looped section again,
+  // the next section of this song, or (playing into the next song) its first section.
+  _cueTarget() {
+    const s = this.state;
+    if (s.queued) return s.queued.pad ? null : (s.sections[s.queued.index] || {}).label || null;
+    const loopEnd = s.loop.start + s.loop.length;
+    if (s.loop.on && s.time >= s.loop.start && s.time < loopEnd) {
+      const sec = s.sections.find((x) => Math.abs(x.start - s.loop.start) < 1e-3);
+      return sec ? sec.label : null;
+    }
+    const song = s.songs[s.currentSong];
+    if (!song || song.kind === 'pad') return null;
+    const i = song.sections.indexOf(s.current);
+    if (i >= 0 && i < song.sections.length - 1) return s.sections[song.sections[i + 1]].label;
+    const next = s.songs[s.nextSong];
+    if (song.after === 'next' && next && next.kind !== 'pad') return s.sections[next.sections[0]].label;
+    return null; // the song stops here: no cue
+  }
+
+  // In the bar before the cue bar: write the cue and launch it so Live starts it
+  // one bar before the change. If the target changes before then, rewrite it in
+  // the other slot and launch that instead (Live keeps only the latest launch).
+  _checkCues() {
+    const s = this.state;
+    const c = s.cues;
+    if (!c.on || c.track === null || !s.playing || s.pad) return;
+    const bar = this.barBeats();
+    const change = this._boundary();
+    if (!Number.isFinite(change)) return;
+    const cueAt = change - bar;
+    if (s.time < cueAt - bar || s.time >= cueAt - 0.05) return;
+    let label = this._cueTarget();
+    if (isLeadIn(label)) label = null; // a count-in carries its own count: no cue into it
+    const key = `${change}|${label}`;
+    if (this.cueArmed && this.cueArmed.key === key) return;
+    if (!label) {
+      if (this.cueArmed && this.cueArmed.key.startsWith(`${change}|`)) this.send('/live/track/stop_all_clips', [c.track]);
+      this.cueArmed = { key, slot: null };
+      s.cues = { ...c, next: null };
+      return;
+    }
+    const { word, notes, length } = cueNotes(label, s.sigNum, s.sigDen, this.cueMap);
+    const slot = (this.cueSlot = this.cueSlot ? 0 : 1);
+    this.send('/live/clip/remove/notes', [c.track, slot]);
+    this.send('/live/clip/set/loop_end', [c.track, slot, osc.f(length)]);
+    this.send('/live/clip/set/end_marker', [c.track, slot, osc.f(length)]);
+    if (notes.length) this.send('/live/clip/add/notes', [c.track, slot, ...notes.flatMap((n) => [n.pitch, osc.f(n.start), osc.f(n.duration), 110, 0])]);
+    this.send('/live/clip_slot/fire', [c.track, slot]);
+    this.cueArmed = { key, slot };
+    s.cues = { ...c, next: { label, word, at: cueAt } };
+    this._changed();
+  }
+
   // ---- break between songs ----
   _startCountdown(next, seconds) {
     this._cancelCountdown();
@@ -1441,7 +1579,8 @@ class LiveBridge extends EventEmitter {
       this.endHandled = song.id;
       this.send('/live/song/stop_playing');
       s.playing = false;
-      if (next) setTimeout(() => this._jump([s.sections[next.sections[0]].cue]), 250);
+      // Set up the next song a moment after Live has stopped (cancelled if you pick something meanwhile).
+      if (next) this.parkTimer = setTimeout(() => { this.parkTimer = null; this._jump([s.sections[next.sections[0]].cue]); }, 250);
       if (next && song.after === 'gap') this._startCountdown(next, song.gap);
       this._action(next ? `${song.title} ended · ${song.after === 'gap' && next ? `break, then ${next.title}` : `ready: ${next.title}`}` : `${song.title} ended · end of set`);
     }
@@ -1693,6 +1832,10 @@ class LiveBridge extends EventEmitter {
     const sec = s.sections[cmd.index];
     const needsSection = ['jump', 'queue', 'loop'].includes(cmd.type);
     if (needsSection && !sec) throw new Error(`No section at index ${cmd.index}`);
+    if (this.parkTimer && ['jump', 'queue', 'loop', 'playSong', 'nextSong', 'restartNow', 'restartSong'].includes(cmd.type)) {
+      clearTimeout(this.parkTimer); // your choice wins over setting up the next song
+      this.parkTimer = null;
+    }
     if (s.countdown && ['play', 'continue', 'stop', 'jump', 'queue', 'loop', 'playSong', 'nextSong', 'restartNow', 'restartSong', 'cancelQueue', 'cancelCountdown'].includes(cmd.type)) {
       this._cancelCountdown();
       if (cmd.type === 'cancelCountdown' || cmd.type === 'cancelQueue') this._action('Break cancelled');
@@ -1982,6 +2125,11 @@ class LiveBridge extends EventEmitter {
         this._changed();
         return;
       }
+      case 'cuesOn': // voice cues on or off
+        s.cues = { ...s.cues, on: !!cmd.on, next: null };
+        if (!cmd.on && s.cues.track !== null) this.send('/live/track/stop_all_clips', [s.cues.track]);
+        this.cueArmed = null;
+        break;
       case 'followPcoLive': // show where Planning Center Services LIVE is (display only)
         s.pcoFollow = !!cmd.on;
         if (!s.pcoFollow) s.pcoLive = { status: 'off', current: null, next: null };
@@ -2394,7 +2542,9 @@ const COUNT_IN_SET = {
 // ignoreSetTime: behave like a Live that ignores direct playhead moves (for testing the fallback).
 // masterAddon: behave like AbletonOSC with the "master" add-on (npm run patch-abletonosc).
 // Without it, requests for track "master" get no reply, like real AbletonOSC.
-function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 4, log = false, cues = DEMO_SET.cues, songLength = DEMO_SET.songLength, ignoreSetTime = false, masterAddon = true } = {}) {
+// cuesTrack: add a "Cues" MIDI track; cue clips the bridge writes there are
+// recorded in song.cuesPlayed when Live would start them.
+function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 4, log = false, cues = DEMO_SET.cues, songLength = DEMO_SET.songLength, ignoreSetTime = false, masterAddon = true, cuesTrack = false } = {}) {
   const song = {
     playing: false,
     time: 0,
@@ -2426,8 +2576,12 @@ function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 
       { name: 'Vocals', color: 0xe553a0 },
       { name: 'BGVs', color: 0xb677c6 },
       { name: 'Tracks', color: 0x10a4ee },
+      ...(cuesTrack ? [{ name: 'Cues', color: 0xd4d4d0 }] : []),
     ].map((t) => ({ clips: [], volume: 0.85, panning: 0, mute: 0, solo: 0, ...t })),
     listening: new Set(), // 'track:prop'
+    slotClips: {}, // 'track:slot' -> { notes, looping, endMarker, launchQuant } (clips the bridge creates)
+    pendingClips: {}, // track -> { slot, at } waiting for the next bar line
+    cuesPlayed: [], // { at, words: [pitch…] } cue clips that started
     master: { name: 'Master', volume: 0.85, panning: 0 },
     playingClips: {}, // track index -> clip name
     backToArranger: false,
@@ -2500,6 +2654,23 @@ function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 
       const v = args[0];
       if (address === '/live/test') { reply('/live/test', ['ok']); continue; }
       // Track mixer: get / set / start_listen for volume, panning, mute, solo (+ get color)
+      // Clips the bridge creates and writes (the Cues track)
+      if (address === '/live/clip_slot/create_clip') { const k = `${args[0]}:${args[1]}`; if (!song.slotClips[k]) song.slotClips[k] = { notes: [], looping: true, endMarker: args[2], launchQuant: 0 }; continue; }
+      if (address === '/live/clip_slot/delete_clip') { delete song.slotClips[`${args[0]}:${args[1]}`]; continue; }
+      const cs = address.match(/^\/live\/clip\/set\/(looping|launch_quantization|end_marker|loop_end)$/);
+      if (cs) { const c = song.slotClips[`${args[0]}:${args[1]}`]; if (c) c[{ looping: 'looping', launch_quantization: 'launchQuant', end_marker: 'endMarker', loop_end: 'loopEnd' }[cs[1]]] = args[2]; continue; }
+      if (address === '/live/clip/remove/notes') { const c = song.slotClips[`${args[0]}:${args[1]}`]; if (c) c.notes = []; continue; }
+      if (address === '/live/clip/add/notes') {
+        const c = song.slotClips[`${args[0]}:${args[1]}`];
+        if (c) for (let i = 2; i + 4 < args.length + 1; i += 5) c.notes.push({ pitch: args[i], start: args[i + 1], duration: args[i + 2] });
+        continue;
+      }
+      if (address === '/live/clip_slot/fire' && song.slotClips[`${args[0]}:${args[1]}`]) {
+        // Launch quantization 1 Bar: starts on the next bar line (a later launch on the same track replaces it).
+        const bar = barBeats();
+        song.pendingClips[args[0]] = { slot: args[1], at: song.playing ? (Math.floor(song.time / bar + 1e-9) + 1) * bar : song.time };
+        continue;
+      }
       if (address === '/live/track/get/output_meter_level') {
         const t = trackOf(args[0]);
         if (t) reply(address, [args[0], osc.f(meterOf(args[0]))]);
@@ -2575,6 +2746,12 @@ function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 
       const step = Math.min(dt, 0.01);
       dt -= step;
       const next = song.time + step;
+      for (const [t, p] of Object.entries(song.pendingClips)) {
+        if (next < p.at) continue;
+        const c = song.slotClips[`${t}:${p.slot}`];
+        if (c) song.cuesPlayed.push({ at: p.at, notes: c.notes.map((n) => [n.pitch, n.start]) });
+        delete song.pendingClips[t];
+      }
       const loopEnd = song.loopStart + song.loopLength;
       if (song.pendingJump && next >= song.pendingJump.at) {
         song.jumps.push({ to: song.pendingJump.to, at: song.pendingJump.at });
@@ -2599,7 +2776,7 @@ function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 
 module.exports = { createFakeLive, DEMO_SET, COUNT_IN_SET };
 
 if (require.main === module) {
-  createFakeLive({ log: true, masterAddon: process.env.MASTER_ADDON !== '0', ...COUNT_IN_SET }).then(() => console.log('Fake Live listening on UDP 11000 (3 songs with count-ins, 120 BPM, 1 bar quantization)'));
+  createFakeLive({ log: true, masterAddon: process.env.MASTER_ADDON !== '0', cuesTrack: true, ...COUNT_IN_SET }).then(() => console.log('Fake Live listening on UDP 11000 (3 songs with count-ins, 120 BPM, 1 bar quantization)'));
 }
 
 });
@@ -2611,7 +2788,7 @@ let fake;
 // The demo keeps the setlist in this browser instead of setlist.json.
 try { const saved = localStorage.getItem('demo-setlist'); if (saved) bridge.loadSetlist(JSON.parse(saved)); } catch {}
 bridge.on('setlist', (doc) => { try { localStorage.setItem('demo-setlist', JSON.stringify(doc)); } catch {} });
-const ready = createFakeLive({ tempo: 120, ...COUNT_IN_SET }).then((f) => { fake = f; return bridge.start(); });
+const ready = createFakeLive({ tempo: 120, cuesTrack: true, ...COUNT_IN_SET }).then((f) => { fake = f; return bridge.start(); });
 
 // Planning Center with sample plans (made-up songs), answered in the browser.
 const { createPcoClient } = require('./pco');
@@ -2768,6 +2945,7 @@ ready.then(() => {
     if (el('[data-jump]')) { prefs.jump = el('[data-jump]').dataset.jump; return savePrefs(); }
     if (el('[data-opt]')) { const k = el('[data-opt]').dataset.opt; prefs[k] = !prefs[k]; listKey = ''; savePrefs(); return st && render(st); }
     if (el('#editOpt')) { setMenu(false); return setEditing(true); }
+    if (el('#cuesOpt')) return st && send({ type: 'cuesOn', on: !st.cues.on });
     if (el('#pcoFollowOpt')) return st && send({ type: 'followPcoLive', on: !st.pcoFollow });
     if (el('#addPadBtn')) return send({ type: 'addPadSong', title: 'New song', after: st && st.songs[st.currentSong] ? st.songs[st.currentSong].id : undefined });
     if (el('[data-padel]')) {
@@ -2931,7 +3109,9 @@ ready.then(() => {
     const hasArea = r.clickArea !== null && r.clickArea !== undefined;
     const hasTrack = r.track !== null && r.track !== undefined;
     const hasClick = r.clickTrack !== null && r.clickTrack !== undefined;
-    $('padRig').innerHTML = `<span>Click &amp; pad in Live<small>${hasArea ? '✓ Click &amp; Pad locator' : '✗ No “Click &amp; Pad” locator: add one after your last song'}<br>${hasClick ? `✓ Click track (${r.meters && r.meters.length ? r.meters.join(' ') : 'no meter clips yet'})` : '– No “Click” track: Live’s metronome is used'}<br>${hasTrack ? `✓ Pads track (${r.keys.length ? r.keys.join(' ') : 'no key clips yet'})` : '✗ No track named “Pads”'}</small></span>`;
+    const hasCues = s.cues && s.cues.track !== null && s.cues.track !== undefined;
+    $('cuesOpt').setAttribute('aria-checked', String(!!(s.cues && s.cues.on)));
+    $('padRig').innerHTML = `<span>Click &amp; pad in Live<small>${hasArea ? '✓ Click &amp; Pad locator' : '✗ No “Click &amp; Pad” locator: add one after your last song'}<br>${hasClick ? `✓ Click track (${r.meters && r.meters.length ? r.meters.join(' ') : 'no meter clips yet'})` : '– No “Click” track: Live’s metronome is used'}<br>${hasTrack ? `✓ Pads track (${r.keys.length ? r.keys.join(' ') : 'no key clips yet'})` : '✗ No track named “Pads”'}<br>${hasCues ? '✓ Cues track' : '– No “Cues” track: voice cues are off'}</small></span>`;
     $('loopBtn').disabled = isPad(song);
     $('loopBtn').setAttribute('aria-pressed', String(s.loop.on));
     const qPad = s.queued && s.queued.pad && s.songs.find((x) => x.id === s.queued.pad);

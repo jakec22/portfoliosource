@@ -60,6 +60,15 @@ const pcoLive = createPcoLiveFollower({ client: pcoClient, bridge });
 const { createLiveSets } = require('./livesets');
 const liveSets = createLiveSets({ bridge });
 
+// Voice cues: optional cues.json maps cue words / counts to Drum Rack notes.
+try {
+  const map = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'cues.json'), 'utf8'));
+  bridge.setCueMap(require('./cues').mergeMap(map));
+  console.log('Cues: using cues.json');
+} catch (err) {
+  if (err.code !== 'ENOENT') console.error(`Could not read cues.json: ${err.message}`);
+}
+
 const clients = new Set();
 let pending = false;
 

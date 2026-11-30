@@ -112,6 +112,14 @@ Decided: PCO Live **only displays**. It never advances, queues or stops anything
 - [ ] **[check]** Create a set for a setlist, Open in Live, and confirm the pads and click play: the samples are found from the copy.
 - [ ] **[check]** After Live switches sets, the app reconnects and shows the new set's songs within a few seconds.
 
+## 8. Voice cues
+
+- [x] **[code]** One bar before each change: the section name, then the count for the rest of the bar, written as a MIDI clip on the Cues track and launched on Live's bar grid. Follows queues, loops and segues; silent into a count-in and when a song stops; on/off in the gear menu; `cues.json` note overrides.
+- [ ] **[you]** In the master Live set, slice the static cue track into a Drum Rack on a MIDI track named `Cues` (right-click the clip → Slice to New MIDI Track). Put the words and counts on the notes in the README table, or write `cues.json`.
+- [ ] **[check]** `npm run probe` shows "Cues track found".
+- [ ] **[check]** In Live: cues land exactly one bar before each section. Queue a different section during the bar before a change and the cue changes to it. A loop repeats its own name.
+- [ ] **[check]** AbletonOSC clip commands (`create_clip`, `add/notes`, `set/launch_quantization`) behave on your Live version. Report anything in the red line or Live's log.
+
 ---
 
 ## Already built (for reference)
