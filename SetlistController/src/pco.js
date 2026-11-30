@@ -63,7 +63,7 @@ function createPcoClient({ appId, secret, fetch = globalThis.fetch, base = BASE,
       const pl = encodeURIComponent(planId);
       const [planDoc, items] = await Promise.all([
         get(`/service_types/${st}/plans/${pl}`),
-        getAll(`/service_types/${st}/plans/${pl}/items?include=song,key&per_page=100`),
+        getAll(`/service_types/${st}/plans/${pl}/items?include=song,key,arrangement&per_page=100`),
       ]);
       const inc = new Map(items.included.map((x) => [`${x.type}:${x.id}`, x]));
       const rel = (d, name) => d.relationships && d.relationships[name] && d.relationships[name].data;
@@ -77,6 +77,7 @@ function createPcoClient({ appId, secret, fetch = globalThis.fetch, base = BASE,
             const a = d.attributes;
             const song = rel(d, 'song') && inc.get(`Song:${rel(d, 'song').id}`);
             const key = rel(d, 'key') && inc.get(`Key:${rel(d, 'key').id}`);
+            const arr = rel(d, 'arrangement') && inc.get(`Arrangement:${rel(d, 'arrangement').id}`);
             return {
               id: d.id,
               type: a.item_type === 'song' ? 'song' : a.item_type === 'header' ? 'header' : a.item_type === 'media' ? 'media' : 'item',
@@ -86,6 +87,8 @@ function createPcoClient({ appId, secret, fetch = globalThis.fetch, base = BASE,
               key: a.key_name || (key && (key.attributes.starting_key || key.attributes.name)) || '',
               length: a.length || 0,
               notes: a.description || '',
+              bpm: (arr && Number(arr.attributes.bpm)) || null,
+              meter: (arr && arr.attributes.meter) || null,
             };
           }),
       };

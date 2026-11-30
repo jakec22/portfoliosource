@@ -5,7 +5,7 @@
 const dgram = require('dgram');
 const EventEmitter = require('events');
 const osc = require('./osc');
-const { parseSongs, orderSongs, editSetlist, normalizeDoc, activeSetlist, setlistFromPlan } = require('./songs');
+const { parseSongs, orderSongs, editSetlist, normalizeDoc, activeSetlist, setlistFromPlan, cleanPad, newPadId, keyRoot, CLICK_AREA } = require('./songs');
 
 // Song.clip_trigger_quantization enum -> length in bars or beats (quarter notes).
 const QUANT = [
@@ -39,6 +39,10 @@ class LiveBridge extends EventEmitter {
     this.setlist = normalizeDoc(null);
     this.endHandled = null; // song id whose end has already been acted on
     this.jumpInFlightUntil = 0; // wall-clock ms; a sent jump hasn't landed yet
+    this.padClips = {}; // key -> clip slot index on the Pads track
+    this.saved = null; // Live's tempo / time signature / metronome before a click & pad song
+    this.clickCue = null; // cue index of the Click & Pad locator
+    this.padSettleUntil = 0; // ignore transport flicker while starting a click & pad song
     this.state = {
       connected: false,
       playing: false,
@@ -58,6 +62,12 @@ class LiveBridge extends EventEmitter {
       targetEnd: null, // 'HH:MM' the active setlist should finish by
       setStartedAt: null, // wall-clock ms of the first Play of the set
       plan: null, // the active setlist's Planning Center plan: { title, dates, dividers, missing }
+      // Click & pad song in charge: armed when playing is false. While playing,
+      // Live runs on the "Click & Pad" locator with its metronome on and the
+      // song's clip on the Pads track. startBeat: where the click started.
+      pad: null, // { id, playing, startBeat }
+      // What the Live set offers for click & pad songs.
+      padRig: { track: null, keys: [], clickArea: null }, // track: Pads track index; clickArea: beat of the Click & Pad locator
       currentSong: -1,
       nextSong: -1,
       queued: null, // { index, keepLoop }
@@ -86,19 +96,26 @@ class LiveBridge extends EventEmitter {
           for (const p of ['tempo', 'signature_numerator', 'signature_denominator', 'clip_trigger_quantization', 'song_length']) this.send(GET(p));
           this._setConnected(Date.now() - this.lastReply < 2500);
         });
-        every(2000, () => this.send(GET('cue_points')));
+        every(2000, () => {
+          this.send(GET('cue_points'));
+          this.send(GET('track_names'));
+          if (this.state.padRig.track !== null) this.send('/live/track/get/clips/name', [this.state.padRig.track]);
+        });
+        every(1000, () => this.send(GET('metronome')));
         resolve();
       });
     });
   }
 
   stop() {
+    this.closed = true;
     this.timers.forEach(clearInterval);
     this.timers = [];
     if (this.sock) this.sock.close();
   }
 
   send(address, args = []) {
+    if (this.closed) return; // a delayed send after shutdown
     this.sock.send(osc.encode(address, args), this.port, this.host);
   }
 
@@ -117,6 +134,12 @@ class LiveBridge extends EventEmitter {
         this._checkSongEnd();
         break;
       case GET('is_playing'):
+        if (Date.now() > this.padSettleUntil) {
+          // Started in Live while a click & pad song was only armed: Live takes over.
+          if (v && !s.playing && s.pad && !s.pad.playing) s.pad = null;
+          // Stopped in Live while a click & pad song played: stop it properly.
+          if (!v && s.playing && s.pad && s.pad.playing) { s.pad = { ...s.pad, playing: false, startBeat: null }; this._padLeave(); }
+        }
         s.playing = !!v;
         if (s.playing && !s.setStartedAt) s.setStartedAt = Date.now();
         break;
@@ -131,6 +154,22 @@ class LiveBridge extends EventEmitter {
         if (s.songLength !== v) { s.songLength = v; this._buildSections(); }
         break;
       case GET('loop'): s.loop.on = !!v; break;
+      case GET('metronome'): this.metronome = !!v; break;
+      case GET('track_names'): {
+        const i = args.findIndex((n) => typeof n === 'string' && /^\s*pads?\s*$/i.test(n));
+        s.padRig = { ...s.padRig, track: i >= 0 ? i : null };
+        if (i < 0) { this.padClips = {}; s.padRig.keys = []; }
+        break;
+      }
+      case '/live/track/get/clips/name': {
+        // Replies "track index, name, name, …" (empty slots come back empty/null).
+        const names = typeof args[0] === 'number' && args.length > 1 ? args.slice(1) : args;
+        const clips = {};
+        names.forEach((n, slot) => { const k = typeof n === 'string' ? keyRoot(n) : ''; if (k && !(k in clips)) clips[k] = slot; });
+        this.padClips = clips;
+        s.padRig = { ...s.padRig, keys: Object.keys(clips) };
+        break;
+      }
       case GET('loop_start'): s.loop.start = v; break;
       case GET('loop_length'): s.loop.length = v; break;
       case GET('cue_points'): {
@@ -181,6 +220,12 @@ class LiveBridge extends EventEmitter {
       if (best < 0) s.queued = null;
       else s.queued.index = best;
     }
+    // Where click & pad songs play: the "Click & Pad" locator, or else the last
+    // locator if it's an END (the empty space after the last song).
+    const last = s.sections[s.sections.length - 1];
+    const area = s.sections.find((x) => CLICK_AREA.test(x.name)) || (last && /^end$/i.test(last.name.replace(/^.*:\s*/, '')) ? last : null);
+    s.padRig = { ...s.padRig, clickArea: area ? area.start : null };
+    this.clickCue = area ? area.cue : null;
     this._buildSongs();
   }
 
@@ -216,9 +261,22 @@ class LiveBridge extends EventEmitter {
     label = label.slice(0, 60);
     const taken = (n) => this.setlist.setlists.some((x) => x.name === n && x !== fromSamePlan);
     for (let k = 2; taken(label); k++) label = `${label.replace(/ \(\d+\)$/, '')} (${k})`;
+    // Plan songs set to "Click & pad" become new click & pad songs (key, BPM and
+    // meter from the plan when it has them).
+    picks = { ...picks };
+    const newPads = {};
+    for (const it of items) {
+      if (it.type !== 'song' || picks[it.id] !== 'new-pad') continue;
+      const id = newPadId({ ...this.setlist.padSongs, ...newPads });
+      const [num, den] = String(it.meter || '').split('/').map(Number);
+      newPads[id] = cleanPad({ title: it.songTitle || it.title, key: keyRoot(it.key), bpm: it.bpm || 120, sigNum: num || 4, sigDen: den || 4, length: it.length });
+      picks[it.id] = id;
+    }
+    liveSongs = [...liveSongs, ...Object.entries(newPads).map(([id, p]) => ({ id, title: p.title }))];
     const list = setlistFromPlan(label, plan, items, picks, liveSongs);
     if (fromSamePlan) list.targetEnd = fromSamePlan.targetEnd;
     this._editDoc((doc) => {
+      Object.assign(doc.padSongs, newPads);
       for (const it of items) {
         if (it.type !== 'song' || !it.songId || !(it.id in picks)) continue;
         if (picks[it.id]) doc.pcoLinks[it.songId] = picks[it.id];
@@ -251,6 +309,11 @@ class LiveBridge extends EventEmitter {
     const s = this.state;
     const sec = s.sections[cur];
     s.currentSong = sec && sec.songId ? s.songs.findIndex((x) => x.id === sec.songId) : -1;
+    if (s.pad) {
+      s.currentSong = s.songs.findIndex((x) => x.id === s.pad.id);
+      if (s.currentSong < 0) s.pad = null; // deleted
+      else s.current = -1;
+    }
     const song = s.songs[s.currentSong];
     if (!song || song.id !== this.endHandled) this.endHandled = null;
 
@@ -277,6 +340,20 @@ class LiveBridge extends EventEmitter {
     const loopEnd = s.loop.start + s.loop.length;
     if (s.loop.on && s.time >= s.loop.start && s.time < loopEnd) return; // vamping: never end the song
     const next = s.songs[s.nextSong];
+    if (s.pad) return;
+    if (next && next.kind === 'pad') {
+      // Stop Live on the song's end; then play straight into the click & pad song, or arm it.
+      if (s.time < song.end - (0.08 * s.tempo) / 60) return;
+      this.endHandled = song.id;
+      this.send('/live/song/stop_playing');
+      s.playing = false;
+      this.padSettleUntil = Date.now() + 1500; // ignore "still playing" replies already on their way
+      s.pad = { id: next.id, playing: false, startBeat: null };
+      this._updateCurrent();
+      if (song.after === 'next') setTimeout(() => this._padPlay(), 250);
+      this._action(song.after === 'next' ? `Segue → ${next.title}` : `${song.title} ended · ready: ${next.title}`);
+      return;
+    }
     if (song.after === 'next' && next) {
       if (s.current !== song.sections[song.sections.length - 1]) return;
       this.endHandled = song.id;
@@ -298,6 +375,9 @@ class LiveBridge extends EventEmitter {
     const s = this.state;
     const song = s.songs[i];
     if (!song) throw new Error('No such song');
+    if (song.kind === 'pad') return this._goToPad(song, at);
+    // Leaving a click & pad song: stop it and put Live back as it was.
+    if (s.pad) this._padExit();
     const sec = s.sections[song.sections[0]];
     if (s.playing && at === 'now') {
       s.queued = null;
@@ -333,8 +413,138 @@ class LiveBridge extends EventEmitter {
     return end;
   }
 
+  _goToPad(song, at) {
+    const s = this.state;
+    if (s.playing && !s.pad && at !== 'now') {
+      // A Live song is playing: switch at the end of its section or song.
+      s.queued = { pad: song.id, at: at === 'section' ? 'section' : 'song' };
+      this._action(`Queued ${song.title}`);
+      this._checkQueue();
+      return;
+    }
+    if (s.pad && s.pad.playing) {
+      // From one click & pad song to another: Live keeps running; new tempo and
+      // metronome now, the new pad clip on Live's next launch step.
+      s.pad = { id: song.id, playing: true, startBeat: s.time };
+      this._updateCurrent();
+      this._padSound(song);
+      this._action(`Playing ${song.title}`);
+      return;
+    }
+    if (s.playing) {
+      s.queued = null;
+      this.send('/live/song/stop_playing');
+      s.playing = false;
+      this.padSettleUntil = Date.now() + 1500;
+      s.pad = { id: song.id, playing: false, startBeat: null };
+      this._updateCurrent();
+      setTimeout(() => this._padPlay(), 250);
+      return;
+    }
+    s.pad = { id: song.id, playing: false, startBeat: null };
+    this.endHandled = null;
+    this._updateCurrent();
+    this._action(`Ready: ${song.title}`);
+  }
+
+  // Start the armed click & pad song: Live's tempo, time signature and
+  // metronome; the playhead on the Click & Pad locator; the key's pad clip.
+  _padPlay() {
+    const s = this.state;
+    const song = s.pad && s.songs.find((x) => x.id === s.pad.id);
+    if (!song) return;
+    if (this.clickCue === null) {
+      this._error('Add a locator named "Click & Pad" in an empty part of the arrangement (after your last song) so click & pad songs have somewhere to play.');
+      return;
+    }
+    if (!this.saved) this.saved = { tempo: s.tempo, sigNum: s.sigNum, sigDen: s.sigDen, metronome: !!this.metronome };
+    this.padSettleUntil = Date.now() + 1500;
+    this._jump([this.clickCue]); // stopped: moves Live's insert marker there
+    this._padSound(song);
+    const slot = this._padSlot(song);
+    setTimeout(() => {
+      // Launching a clip starts Live's transport; with no pad, start it ourselves.
+      if (slot !== null) this.send('/live/clip_slot/fire', [s.padRig.track, slot]);
+      else this.send('/live/song/start_playing');
+      setTimeout(() => { if (!this.state.playing) this.send('/live/song/start_playing'); }, 300);
+    }, 120);
+    s.pad = { id: song.id, playing: true, startBeat: s.padRig.clickArea };
+    s.playing = true;
+    if (!s.setStartedAt) s.setStartedAt = Date.now();
+    this._updateCurrent();
+    this._action(`Playing ${song.title}`);
+  }
+
+  // Tempo, time signature, metronome on, and (when already running) the pad clip.
+  _padSound(song) {
+    const s = this.state;
+    this.send('/live/song/set/tempo', [osc.f(song.bpm)]);
+    this.send('/live/song/set/signature_numerator', [song.sigNum]);
+    this.send('/live/song/set/signature_denominator', [song.sigDen]);
+    this.send('/live/song/set/metronome', [1]);
+    Object.assign(s, { tempo: song.bpm, sigNum: song.sigNum, sigDen: song.sigDen });
+    if (s.playing) {
+      const slot = this._padSlot(song);
+      if (slot !== null) this.send('/live/clip_slot/fire', [s.padRig.track, slot]);
+      else if (s.padRig.track !== null) this.send('/live/track/stop_all_clips', [s.padRig.track]);
+    }
+  }
+
+  _padSlot(song) {
+    const s = this.state;
+    const key = keyRoot(song.key);
+    if (!key) return null;
+    if (s.padRig.track === null) { this._error('No track named "Pads" in the Live set, so there\'s no pad. The click still plays.'); return null; }
+    if (!(key in this.padClips)) { this._error(`The Pads track has no clip for ${key}. Name a clip "${key}" to add one. The click still plays.`); return null; }
+    return this.padClips[key];
+  }
+
+  // Stop the pad and put Live's tempo, time signature and metronome back.
+  _padLeave() {
+    const s = this.state;
+    if (s.padRig.track !== null) this.send('/live/track/stop_all_clips', [s.padRig.track]);
+    this.send('/live/song/set/back_to_arranger', [0]);
+    if (this.saved) {
+      const v = this.saved;
+      this.saved = null;
+      this.send('/live/song/set/metronome', [v.metronome ? 1 : 0]);
+      this.send('/live/song/set/tempo', [osc.f(v.tempo)]);
+      this.send('/live/song/set/signature_numerator', [v.sigNum]);
+      this.send('/live/song/set/signature_denominator', [v.sigDen]);
+      this.send('/live/song/re_enable_automation'); // songs with tempo automation follow it again
+      Object.assign(s, { tempo: v.tempo, sigNum: v.sigNum, sigDen: v.sigDen });
+    }
+  }
+
+  // Leave the current click & pad song entirely (stopping Live if it was playing).
+  _padExit() {
+    const s = this.state;
+    if (s.pad && s.pad.playing) {
+      this.send('/live/song/stop_playing');
+      s.playing = false;
+      this.padSettleUntil = Date.now() + 800;
+    }
+    if (s.pad) this._padLeave();
+    s.pad = null;
+    this._updateCurrent();
+  }
+
   _checkQueue() {
     const s = this.state;
+    if (s.queued && s.queued.pad && s.playing) {
+      // Click & pad song queued after a Live song: stop Live on the boundary, then start it.
+      if (s.time < this._boundary() - (0.08 * s.tempo) / 60) return;
+      const id = s.queued.pad;
+      s.queued = null;
+      this.send('/live/song/stop_playing');
+      s.playing = false;
+      this.padSettleUntil = Date.now() + 1500;
+      s.pad = { id, playing: false, startBeat: null };
+      this.endHandled = null;
+      this._updateCurrent();
+      setTimeout(() => this._padPlay(), 250);
+      return;
+    }
     if (!s.queued || !s.playing) return;
     const q = this.quantBeats();
     const lead = q > 0 ? q - 0.02 : (0.15 * s.tempo) / 60; // no quantization: ~150 ms early
@@ -383,6 +593,7 @@ class LiveBridge extends EventEmitter {
     const sec = s.sections[cmd.index];
     const needsSection = ['jump', 'queue', 'loop'].includes(cmd.type);
     if (needsSection && !sec) throw new Error(`No section at index ${cmd.index}`);
+    if (needsSection && s.pad) this._padExit();
     const songIdx = (id) => {
       const i = s.songs.findIndex((x) => x.id === id);
       if (i < 0) throw new Error(`No song "${id}"`);
@@ -390,9 +601,26 @@ class LiveBridge extends EventEmitter {
     };
 
     switch (cmd.type) {
-      case 'play': this.send('/live/song/start_playing'); this._action('Play'); break;
-      case 'continue': this.send('/live/song/continue_playing'); this._action('Continue'); break;
-      case 'stop': this.send('/live/song/stop_playing'); this._action('Stop'); break;
+      case 'play':
+      case 'continue':
+        if (s.pad) {
+          if (!s.pad.playing) this._padPlay();
+          break;
+        }
+        this.send(cmd.type === 'play' ? '/live/song/start_playing' : '/live/song/continue_playing');
+        this._action(cmd.type === 'play' ? 'Play' : 'Continue');
+        break;
+      case 'stop':
+        // A click & pad song stops and stays ready; Live goes back to how it was.
+        this.send('/live/song/stop_playing');
+        if (s.pad && s.pad.playing) {
+          this.padSettleUntil = Date.now() + 800;
+          s.pad = { ...s.pad, playing: false, startBeat: null };
+          s.playing = false;
+          this._padLeave();
+        }
+        this._action('Stop');
+        break;
       case 'jump':
         // Immediate (Live still quantizes it to the next grid line while playing).
         s.queued = null;
@@ -434,6 +662,12 @@ class LiveBridge extends EventEmitter {
         // away (no quantize wait), whether playing or stopped.
         const song = s.songs[s.currentSong >= 0 ? s.currentSong : s.nextSong];
         if (!song) throw new Error('No song to restart');
+        if (song.kind === 'pad') {
+          if (!s.pad || s.pad.id !== song.id) this._goToPad(song, 'song');
+          else if (s.pad.playing && this.clickCue !== null) this._jump([this.clickCue]); // back to bar 1 of the click
+          this._action(`Restart ${song.title}`);
+          break;
+        }
         s.queued = null;
         if (s.loop.on) this._setLoop(false);
         this.endHandled = null;
@@ -466,6 +700,11 @@ class LiveBridge extends EventEmitter {
         // Pressed again while that restart is queued, or when stopped at the
         // start of a song, it goes to the previous setlist song instead.
         const song = s.songs[s.currentSong];
+        if (song && song.kind === 'pad' && s.pad && s.pad.playing) {
+          if (this.clickCue !== null) this._jump([this.clickCue]);
+          this._action(`Restart ${song.title}`);
+          break;
+        }
         const first = song && song.sections[0];
         const restartQueued = s.queued && s.queued.index === first;
         if (song && !restartQueued && (s.playing || s.time - song.start > 0.5)) {
@@ -510,6 +749,39 @@ class LiveBridge extends EventEmitter {
         this._editSetlist((list) => list.splice(to, 0, ...list.splice(i, 1)));
         break;
       }
+      // ---- click & pad songs ----
+      case 'addPadSong': {
+        // New click & pad song, added to the active setlist (after the current song if any).
+        const id = newPadId(this.setlist.padSongs);
+        const pad = cleanPad(cmd);
+        this._editDoc((doc) => { doc.padSongs[id] = pad; });
+        const at = s.songs.findIndex((x) => x.id === id);
+        const to = cmd.after ? s.songs.findIndex((x) => x.id === cmd.after) + 1 : s.songs.length - 1;
+        this._editSetlist((list) => {
+          const [e] = list.splice(at, 1);
+          e.skip = false;
+          list.splice(Math.max(0, Math.min(list.length, to)), 0, e);
+        });
+        this._action(`Added click & pad song: ${pad.title}`);
+        break;
+      }
+      case 'updatePadSong': {
+        if (!this.setlist.padSongs[cmd.id]) throw new Error('No such click & pad song');
+        const { type, id, ...fields } = cmd;
+        this._editDoc((doc) => { doc.padSongs[cmd.id] = cleanPad({ ...doc.padSongs[cmd.id], ...fields }); });
+        break;
+      }
+      case 'deletePadSong': {
+        if (!this.setlist.padSongs[cmd.id]) throw new Error('No such click & pad song');
+        if (s.pad && s.pad.id === cmd.id) this._padExit();
+        this._editDoc((doc) => {
+          delete doc.padSongs[cmd.id];
+          for (const l of doc.setlists) l.songs = l.songs.filter((e) => e.id !== cmd.id);
+          for (const k of Object.keys(doc.pcoLinks)) if (doc.pcoLinks[k] === cmd.id) delete doc.pcoLinks[k];
+        });
+        break;
+      }
+
       // ---- setlists ----
       case 'selectSetlist':
         if (!this.setlist.setlists.some((x) => x.name === cmd.name)) throw new Error(`No setlist "${cmd.name}"`);

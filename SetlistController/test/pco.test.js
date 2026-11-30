@@ -99,3 +99,26 @@ test('routes explain how to set up when there is no token', async () => {
   assert.deepStrictEqual(await handle('GET', 'status'), { configured: false });
   await assert.rejects(handle('GET', 'service-types'), /npm run pco-setup/);
 });
+
+test('a plan song can become a click & pad song with the plan key, BPM and meter', async (t) => {
+  const live = await createFakeLive({ port: 13200, replyPort: 13201, tempo: 480, ...COUNT_IN_SET });
+  const bridge = new LiveBridge({ port: 13200, listenPort: 13201 });
+  await bridge.start();
+  t.after(() => { bridge.stop(); live.close(); });
+  const s = bridge.state;
+  await until(() => s.connected && s.songs.length === 3);
+  const handle = createPcoRoutes({ client: createPcoClient({ appId: 'a', secret: 'b', fetch: createSampleFetch() }), bridge });
+  const review = await handle('GET', 'plan', { st: '101', plan: '9001' });
+  const tide = review.items.find((i) => i.title === 'Morning Tide');
+  assert.deepStrictEqual([tide.bpm, tide.meter], [68, '6/8']);
+  const picks = Object.fromEntries(Object.entries(review.suggestions).map(([id, v]) => [id, v.liveId]));
+  picks[tide.id] = 'new-pad';
+  await handle('POST', 'import', {}, { st: '101', plan: '9001', picks });
+  const pad = s.songs.find((x) => x.title === 'Morning Tide');
+  assert.deepStrictEqual([pad.kind, pad.bpm, pad.sigNum, pad.sigDen, pad.padKey, pad.skip], ['pad', 68, 6, 8, 'D', false]);
+  assert.deepStrictEqual(s.songs.filter((x) => !x.skip).map((x) => x.title), ['Glass Harbor', 'Paper Lanterns', 'Morning Tide', 'Low Orbit']);
+  assert.deepStrictEqual(s.plan.missing, [], 'no longer missing');
+  // Next time the plan has Morning Tide, it links to the click & pad song.
+  const again = await handle('GET', 'plan', { st: '101', plan: '9001' });
+  assert.deepStrictEqual(again.suggestions[tide.id], { liveId: pad.id, how: 'linked' });
+});

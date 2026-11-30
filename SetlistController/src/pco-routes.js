@@ -10,7 +10,10 @@ const { suggestMatches } = require('./songs');
 function createPcoRoutes({ client, bridge }) {
   const need = () => { if (!client) throw new Error('Planning Center isn’t set up yet. On the Mac, run: npm run pco-setup'); };
   // All Live songs in arrangement order, for the match pickers.
-  const liveSongs = () => bridge.state.songs.slice().sort((a, b) => a.start - b.start).map((s) => ({ id: s.id, title: s.title, start: s.start }));
+  // Click & pad songs come after them, so plan songs can match those too.
+  const liveSongs = () => bridge.state.songs.slice()
+    .sort((a, b) => (a.start === null ? Infinity : a.start) - (b.start === null ? Infinity : b.start))
+    .map((s) => ({ id: s.id, title: s.title, kind: s.kind === 'pad' ? 'pad' : 'live' }));
 
   return async function handle(method, route, query = {}, body = {}) {
     if (method === 'GET' && route === 'status') return { configured: !!client };

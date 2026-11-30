@@ -208,6 +208,16 @@
   .pco .msg.err { color: #ffb3b3; }
   .pco code { background: var(--raise); padding: 1px 6px; border-radius: 5px; color: var(--text); }
 
+  /* Click & pad songs */
+  .padtag { font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 6px; background: rgba(77, 163, 255, 0.16); color: var(--loop); white-space: nowrap; flex: none; }
+  .padfields { display: grid; grid-template-columns: minmax(0, 2fr) repeat(4, minmax(0, 1fr)); gap: 8px; }
+  .padfields label { display: grid; gap: 2px; font-size: 12px; color: var(--dim); }
+  .padfields input, .padfields select { width: 100%; font-size: 16px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px; height: 40px; }
+  .ed button.danger { color: var(--stop); }
+  .ed button.danger.armed { background: var(--stop); color: #200405; }
+  .addpad { color: var(--loop); font-weight: 650; font-size: 15px; padding: 6px 0; }
+  @media (max-width: 700px) { .padfields { grid-template-columns: 1fr 1fr; } .padfields .ti { grid-column: 1 / -1; } }
+
   @media (max-width: 420px) { .now-clock { display: none; } }
   @media (max-width: 560px) {
     .hide-sm { display: none; }
@@ -250,6 +260,7 @@
     <section class="view setlist" aria-label="Setlist">
       <div class="sethead">
         <div><button class="setpick" id="setPick" aria-haspopup="dialog"><span id="setName">Main</span><svg viewBox="0 0 24 24"><path d="M7.4 8.6 12 13.2l4.6-4.6L18 10l-6 6-6-6z"/></svg></button><div id="setSummary"></div></div>
+        <button class="addpad" id="addPadBtn" hidden>+ Click &amp; pad song</button>
         <button id="doneBtn" hidden>Done</button>
       </div>
       <ol id="songs"></ol>
@@ -328,6 +339,7 @@
     <button class="opt" role="switch" data-opt="beats"><span>Beat flash<small>Dots that light up on every beat</small></span><svg class="ck" viewBox="0 0 24 24"><path d="m9 16.2-4.2-4.2-1.4 1.4L9 19 21 7l-1.4-1.4z"/></svg></button>
     <button class="opt" role="switch" data-opt="lock"><span>Lock<small>Tapping songs and sections does nothing</small></span><svg class="ck" viewBox="0 0 24 24"><path d="m9 16.2-4.2-4.2-1.4 1.4L9 19 21 7l-1.4-1.4z"/></svg></button>
     <hr>
+    <div class="opt" id="padRig" role="note"></div>
     <button class="opt" id="editOpt"><span>Edit setlist<small>Order, skip, notes, what happens at the end</small></span></button>
     
   <hr>
@@ -418,6 +430,8 @@ define("./songs", function (module, exports, require) {
 // order and per-song options. Songs Live has but the document doesn't are appended.
 
 const DEFAULTS = { notes: '', skip: false, after: 'stop' }; // after: 'stop' | 'next'
+// The empty spot in the arrangement where click & pad songs play. Not a song.
+const CLICK_AREA = /^\s*click\s*(&|and|\+)?\s*pads?\s*$/i;
 const LEAD_IN = /^(count[\s-]*(in|off)?|click|pre[\s-]*roll|lead[\s-]*in|cue|metronome|intro click)$/i;
 
 // Annotates each section with { label, songId } and returns songs in arrangement order.
@@ -454,8 +468,8 @@ function parseSongs(sections) {
     const title = m ? m[1].trim() : null;
     const label = (m ? m[2] : sec.name).trim();
     sec.songId = null;
-    if (/^end$/i.test(label)) {
-      sec.label = 'End';
+    if (/^end$/i.test(label) || CLICK_AREA.test(sec.name)) {
+      sec.label = CLICK_AREA.test(sec.name) ? 'Click & Pad' : 'End';
       flush();
       cur = null;
       continue;
@@ -483,6 +497,9 @@ function parseSongs(sections) {
 //   setlists: [{ name, targetEnd: '21:30' | null, songs: [{ id, skip, after }],
 //                plan? }]                 set when imported from Planning Center
 //   pcoLinks: { [pcoSongId]: liveSongId }  song matches you made by hand, reused
+//   padSongs: { [id]: { title, bpm, sigNum, sigDen, key, length } }
+//                                          click & pad songs: not in Ableton; the
+//                                          page plays a click and a pad file instead
 // }
 // plan: { serviceTypeId, planId, title, dates,
 //         dividers: [{ title, type, length, before }]   non-song items, shown above
@@ -493,15 +510,61 @@ function parseSongs(sections) {
 
 function normalizeDoc(doc) {
   if (doc && doc.version === 2 && Array.isArray(doc.setlists) && doc.setlists.length) {
-    const out = { version: 2, active: doc.active, notes: { ...(doc.notes || {}) }, pcoLinks: { ...(doc.pcoLinks || {}) }, setlists: doc.setlists.map(cleanSetlist) };
+    const out = { version: 2, active: doc.active, notes: { ...(doc.notes || {}) }, pcoLinks: { ...(doc.pcoLinks || {}) }, padSongs: cleanPadSongs(doc.padSongs), setlists: doc.setlists.map(cleanSetlist) };
     if (!out.setlists.some((x) => x.name === out.active)) out.active = out.setlists[0].name;
     return out;
   }
   const v1 = (doc && Array.isArray(doc.songs) && doc.songs) || [];
   const notes = {};
   for (const e of v1) if (e.notes) notes[e.id] = e.notes;
-  return { version: 2, active: 'Main', notes, pcoLinks: {}, setlists: [cleanSetlist({ name: 'Main', songs: v1 })] };
+  return { version: 2, active: 'Main', notes, pcoLinks: {}, padSongs: {}, setlists: [cleanSetlist({ name: 'Main', songs: v1 })] };
 }
+
+// ---- click & pad songs -------------------------------------------------------
+
+const KEYS = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+const FLATS = { Db: 'C#', Eb: 'D#', Gb: 'F#', Ab: 'G#', Bb: 'A#', Cb: 'B', Fb: 'E' };
+const DENOMS = [2, 4, 8, 16];
+
+// "Bb", "F#m", "c#", "G - A" (a modulation) → "A#", "F#", "C#", "G". '' if none.
+function keyRoot(k) {
+  const m = String(k || '').trim().match(/^([A-Ga-g])\s*(#|♯|b|♭|sharp|flat)?/);
+  if (!m) return '';
+  const acc = !m[2] ? '' : /#|♯|sharp/.test(m[2]) ? '#' : 'b';
+  const name = m[1].toUpperCase() + acc;
+  return FLATS[name] || (KEYS.includes(name) ? name : name === 'E#' ? 'F' : name === 'B#' ? 'C' : '');
+}
+
+const PAD_DEFAULTS = { title: 'New song', bpm: 120, sigNum: 4, sigDen: 4, key: 'C', length: 0 };
+
+function cleanPad(p) {
+  p = p || {};
+  const num = (v, lo, hi, d) => (Number.isFinite(Number(v)) && v !== '' && v !== null ? Math.min(hi, Math.max(lo, Number(v))) : d);
+  return {
+    title: String(p.title || PAD_DEFAULTS.title).trim().slice(0, 80) || PAD_DEFAULTS.title,
+    bpm: Math.round(num(p.bpm, 20, 300, 120) * 10) / 10,
+    sigNum: Math.round(num(p.sigNum, 1, 16, 4)),
+    sigDen: DENOMS.includes(Number(p.sigDen)) ? Number(p.sigDen) : 4,
+    key: keyRoot(p.key) || '',
+    length: Math.round(num(p.length, 0, 3600, 0)),
+  };
+}
+
+function cleanPadSongs(x) {
+  const out = {};
+  for (const [id, p] of Object.entries(x || {})) if (/^pad:/.test(id)) out[id] = cleanPad(p);
+  return out;
+}
+
+// Ids can't clash with Live songs: a Live title never contains a colon.
+const newPadId = (taken) => {
+  let id;
+  do id = 'pad:' + Math.random().toString(36).slice(2, 8); while (taken && taken[id]);
+  return id;
+};
+
+// Shapes a catalog entry like a Live song so the setlist can hold either.
+const padAsSong = (id, p) => ({ id, kind: 'pad', title: p.title, bpm: p.bpm, sigNum: p.sigNum, sigDen: p.sigDen, padKey: p.key, length: p.length, start: null, end: null, sections: [] });
 
 const str = (v, max = 200) => (v === null || v === undefined ? '' : String(v)).slice(0, max);
 
@@ -527,11 +590,15 @@ function cleanSetlist(x) {
 
 const activeSetlist = (doc) => doc.setlists.find((x) => x.name === doc.active) || doc.setlists[0];
 
-// Songs from Live, in the active setlist's order, with their options and notes.
+// Songs from Live plus click & pad songs, in the active setlist's order, with
+// their options and notes. Live songs missing from the setlist are appended;
+// click & pad songs missing from it are appended skipped (they were made for
+// another setlist).
 function orderSongs(songs, doc) {
   doc = normalizeDoc(doc);
   const list = activeSetlist(doc);
-  const byId = new Map(songs.map((s) => [s.id, s]));
+  const pads = Object.entries(doc.padSongs).map(([id, p]) => padAsSong(id, p));
+  const byId = new Map([...songs, ...pads].map((s) => [s.id, s]));
   const used = new Set();
   const out = [];
   const info = (list.plan && list.plan.info) || {};
@@ -543,6 +610,9 @@ function orderSongs(songs, doc) {
     out.push(withNotes(s, { skip: e.skip, after: e.after }));
   }
   for (const s of songs) if (!used.has(s.id)) out.push(withNotes(s, {}));
+  for (const s of pads) if (!used.has(s.id)) out.push(withNotes(s, { skip: true }));
+  // A click & pad song's key comes from the song itself unless the plan set one.
+  for (const s of out) if (s.kind === 'pad' && !s.key) s.key = s.padKey;
   return out;
 }
 
@@ -615,7 +685,7 @@ function setlistFromPlan(name, plan, items, picks, liveSongs) {
   return cleanSetlist({ name, songs, plan: { serviceTypeId: plan.serviceTypeId, planId: plan.id, title: plan.title, dates: plan.dates, dividers, missing, info } });
 }
 
-module.exports = { parseSongs, orderSongs, editSetlist, normalizeDoc, activeSetlist, normTitle, suggestMatches, setlistFromPlan };
+module.exports = { parseSongs, orderSongs, editSetlist, normalizeDoc, activeSetlist, normTitle, suggestMatches, setlistFromPlan, KEYS, keyRoot, cleanPad, newPadId, PAD_DEFAULTS, CLICK_AREA };
 
 });
 define("./live", function (module, exports, require) {
@@ -626,7 +696,7 @@ define("./live", function (module, exports, require) {
 const dgram = require('dgram');
 const EventEmitter = require('events');
 const osc = require('./osc');
-const { parseSongs, orderSongs, editSetlist, normalizeDoc, activeSetlist, setlistFromPlan } = require('./songs');
+const { parseSongs, orderSongs, editSetlist, normalizeDoc, activeSetlist, setlistFromPlan, cleanPad, newPadId, keyRoot, CLICK_AREA } = require('./songs');
 
 // Song.clip_trigger_quantization enum -> length in bars or beats (quarter notes).
 const QUANT = [
@@ -660,6 +730,10 @@ class LiveBridge extends EventEmitter {
     this.setlist = normalizeDoc(null);
     this.endHandled = null; // song id whose end has already been acted on
     this.jumpInFlightUntil = 0; // wall-clock ms; a sent jump hasn't landed yet
+    this.padClips = {}; // key -> clip slot index on the Pads track
+    this.saved = null; // Live's tempo / time signature / metronome before a click & pad song
+    this.clickCue = null; // cue index of the Click & Pad locator
+    this.padSettleUntil = 0; // ignore transport flicker while starting a click & pad song
     this.state = {
       connected: false,
       playing: false,
@@ -679,6 +753,12 @@ class LiveBridge extends EventEmitter {
       targetEnd: null, // 'HH:MM' the active setlist should finish by
       setStartedAt: null, // wall-clock ms of the first Play of the set
       plan: null, // the active setlist's Planning Center plan: { title, dates, dividers, missing }
+      // Click & pad song in charge: armed when playing is false. While playing,
+      // Live runs on the "Click & Pad" locator with its metronome on and the
+      // song's clip on the Pads track. startBeat: where the click started.
+      pad: null, // { id, playing, startBeat }
+      // What the Live set offers for click & pad songs.
+      padRig: { track: null, keys: [], clickArea: null }, // track: Pads track index; clickArea: beat of the Click & Pad locator
       currentSong: -1,
       nextSong: -1,
       queued: null, // { index, keepLoop }
@@ -707,19 +787,26 @@ class LiveBridge extends EventEmitter {
           for (const p of ['tempo', 'signature_numerator', 'signature_denominator', 'clip_trigger_quantization', 'song_length']) this.send(GET(p));
           this._setConnected(Date.now() - this.lastReply < 2500);
         });
-        every(2000, () => this.send(GET('cue_points')));
+        every(2000, () => {
+          this.send(GET('cue_points'));
+          this.send(GET('track_names'));
+          if (this.state.padRig.track !== null) this.send('/live/track/get/clips/name', [this.state.padRig.track]);
+        });
+        every(1000, () => this.send(GET('metronome')));
         resolve();
       });
     });
   }
 
   stop() {
+    this.closed = true;
     this.timers.forEach(clearInterval);
     this.timers = [];
     if (this.sock) this.sock.close();
   }
 
   send(address, args = []) {
+    if (this.closed) return; // a delayed send after shutdown
     this.sock.send(osc.encode(address, args), this.port, this.host);
   }
 
@@ -738,6 +825,12 @@ class LiveBridge extends EventEmitter {
         this._checkSongEnd();
         break;
       case GET('is_playing'):
+        if (Date.now() > this.padSettleUntil) {
+          // Started in Live while a click & pad song was only armed: Live takes over.
+          if (v && !s.playing && s.pad && !s.pad.playing) s.pad = null;
+          // Stopped in Live while a click & pad song played: stop it properly.
+          if (!v && s.playing && s.pad && s.pad.playing) { s.pad = { ...s.pad, playing: false, startBeat: null }; this._padLeave(); }
+        }
         s.playing = !!v;
         if (s.playing && !s.setStartedAt) s.setStartedAt = Date.now();
         break;
@@ -752,6 +845,22 @@ class LiveBridge extends EventEmitter {
         if (s.songLength !== v) { s.songLength = v; this._buildSections(); }
         break;
       case GET('loop'): s.loop.on = !!v; break;
+      case GET('metronome'): this.metronome = !!v; break;
+      case GET('track_names'): {
+        const i = args.findIndex((n) => typeof n === 'string' && /^\s*pads?\s*$/i.test(n));
+        s.padRig = { ...s.padRig, track: i >= 0 ? i : null };
+        if (i < 0) { this.padClips = {}; s.padRig.keys = []; }
+        break;
+      }
+      case '/live/track/get/clips/name': {
+        // Replies "track index, name, name, …" (empty slots come back empty/null).
+        const names = typeof args[0] === 'number' && args.length > 1 ? args.slice(1) : args;
+        const clips = {};
+        names.forEach((n, slot) => { const k = typeof n === 'string' ? keyRoot(n) : ''; if (k && !(k in clips)) clips[k] = slot; });
+        this.padClips = clips;
+        s.padRig = { ...s.padRig, keys: Object.keys(clips) };
+        break;
+      }
       case GET('loop_start'): s.loop.start = v; break;
       case GET('loop_length'): s.loop.length = v; break;
       case GET('cue_points'): {
@@ -802,6 +911,12 @@ class LiveBridge extends EventEmitter {
       if (best < 0) s.queued = null;
       else s.queued.index = best;
     }
+    // Where click & pad songs play: the "Click & Pad" locator, or else the last
+    // locator if it's an END (the empty space after the last song).
+    const last = s.sections[s.sections.length - 1];
+    const area = s.sections.find((x) => CLICK_AREA.test(x.name)) || (last && /^end$/i.test(last.name.replace(/^.*:\s*/, '')) ? last : null);
+    s.padRig = { ...s.padRig, clickArea: area ? area.start : null };
+    this.clickCue = area ? area.cue : null;
     this._buildSongs();
   }
 
@@ -837,9 +952,22 @@ class LiveBridge extends EventEmitter {
     label = label.slice(0, 60);
     const taken = (n) => this.setlist.setlists.some((x) => x.name === n && x !== fromSamePlan);
     for (let k = 2; taken(label); k++) label = `${label.replace(/ \(\d+\)$/, '')} (${k})`;
+    // Plan songs set to "Click & pad" become new click & pad songs (key, BPM and
+    // meter from the plan when it has them).
+    picks = { ...picks };
+    const newPads = {};
+    for (const it of items) {
+      if (it.type !== 'song' || picks[it.id] !== 'new-pad') continue;
+      const id = newPadId({ ...this.setlist.padSongs, ...newPads });
+      const [num, den] = String(it.meter || '').split('/').map(Number);
+      newPads[id] = cleanPad({ title: it.songTitle || it.title, key: keyRoot(it.key), bpm: it.bpm || 120, sigNum: num || 4, sigDen: den || 4, length: it.length });
+      picks[it.id] = id;
+    }
+    liveSongs = [...liveSongs, ...Object.entries(newPads).map(([id, p]) => ({ id, title: p.title }))];
     const list = setlistFromPlan(label, plan, items, picks, liveSongs);
     if (fromSamePlan) list.targetEnd = fromSamePlan.targetEnd;
     this._editDoc((doc) => {
+      Object.assign(doc.padSongs, newPads);
       for (const it of items) {
         if (it.type !== 'song' || !it.songId || !(it.id in picks)) continue;
         if (picks[it.id]) doc.pcoLinks[it.songId] = picks[it.id];
@@ -872,6 +1000,11 @@ class LiveBridge extends EventEmitter {
     const s = this.state;
     const sec = s.sections[cur];
     s.currentSong = sec && sec.songId ? s.songs.findIndex((x) => x.id === sec.songId) : -1;
+    if (s.pad) {
+      s.currentSong = s.songs.findIndex((x) => x.id === s.pad.id);
+      if (s.currentSong < 0) s.pad = null; // deleted
+      else s.current = -1;
+    }
     const song = s.songs[s.currentSong];
     if (!song || song.id !== this.endHandled) this.endHandled = null;
 
@@ -898,6 +1031,20 @@ class LiveBridge extends EventEmitter {
     const loopEnd = s.loop.start + s.loop.length;
     if (s.loop.on && s.time >= s.loop.start && s.time < loopEnd) return; // vamping: never end the song
     const next = s.songs[s.nextSong];
+    if (s.pad) return;
+    if (next && next.kind === 'pad') {
+      // Stop Live on the song's end; then play straight into the click & pad song, or arm it.
+      if (s.time < song.end - (0.08 * s.tempo) / 60) return;
+      this.endHandled = song.id;
+      this.send('/live/song/stop_playing');
+      s.playing = false;
+      this.padSettleUntil = Date.now() + 1500; // ignore "still playing" replies already on their way
+      s.pad = { id: next.id, playing: false, startBeat: null };
+      this._updateCurrent();
+      if (song.after === 'next') setTimeout(() => this._padPlay(), 250);
+      this._action(song.after === 'next' ? `Segue → ${next.title}` : `${song.title} ended · ready: ${next.title}`);
+      return;
+    }
     if (song.after === 'next' && next) {
       if (s.current !== song.sections[song.sections.length - 1]) return;
       this.endHandled = song.id;
@@ -919,6 +1066,9 @@ class LiveBridge extends EventEmitter {
     const s = this.state;
     const song = s.songs[i];
     if (!song) throw new Error('No such song');
+    if (song.kind === 'pad') return this._goToPad(song, at);
+    // Leaving a click & pad song: stop it and put Live back as it was.
+    if (s.pad) this._padExit();
     const sec = s.sections[song.sections[0]];
     if (s.playing && at === 'now') {
       s.queued = null;
@@ -954,8 +1104,138 @@ class LiveBridge extends EventEmitter {
     return end;
   }
 
+  _goToPad(song, at) {
+    const s = this.state;
+    if (s.playing && !s.pad && at !== 'now') {
+      // A Live song is playing: switch at the end of its section or song.
+      s.queued = { pad: song.id, at: at === 'section' ? 'section' : 'song' };
+      this._action(`Queued ${song.title}`);
+      this._checkQueue();
+      return;
+    }
+    if (s.pad && s.pad.playing) {
+      // From one click & pad song to another: Live keeps running; new tempo and
+      // metronome now, the new pad clip on Live's next launch step.
+      s.pad = { id: song.id, playing: true, startBeat: s.time };
+      this._updateCurrent();
+      this._padSound(song);
+      this._action(`Playing ${song.title}`);
+      return;
+    }
+    if (s.playing) {
+      s.queued = null;
+      this.send('/live/song/stop_playing');
+      s.playing = false;
+      this.padSettleUntil = Date.now() + 1500;
+      s.pad = { id: song.id, playing: false, startBeat: null };
+      this._updateCurrent();
+      setTimeout(() => this._padPlay(), 250);
+      return;
+    }
+    s.pad = { id: song.id, playing: false, startBeat: null };
+    this.endHandled = null;
+    this._updateCurrent();
+    this._action(`Ready: ${song.title}`);
+  }
+
+  // Start the armed click & pad song: Live's tempo, time signature and
+  // metronome; the playhead on the Click & Pad locator; the key's pad clip.
+  _padPlay() {
+    const s = this.state;
+    const song = s.pad && s.songs.find((x) => x.id === s.pad.id);
+    if (!song) return;
+    if (this.clickCue === null) {
+      this._error('Add a locator named "Click & Pad" in an empty part of the arrangement (after your last song) so click & pad songs have somewhere to play.');
+      return;
+    }
+    if (!this.saved) this.saved = { tempo: s.tempo, sigNum: s.sigNum, sigDen: s.sigDen, metronome: !!this.metronome };
+    this.padSettleUntil = Date.now() + 1500;
+    this._jump([this.clickCue]); // stopped: moves Live's insert marker there
+    this._padSound(song);
+    const slot = this._padSlot(song);
+    setTimeout(() => {
+      // Launching a clip starts Live's transport; with no pad, start it ourselves.
+      if (slot !== null) this.send('/live/clip_slot/fire', [s.padRig.track, slot]);
+      else this.send('/live/song/start_playing');
+      setTimeout(() => { if (!this.state.playing) this.send('/live/song/start_playing'); }, 300);
+    }, 120);
+    s.pad = { id: song.id, playing: true, startBeat: s.padRig.clickArea };
+    s.playing = true;
+    if (!s.setStartedAt) s.setStartedAt = Date.now();
+    this._updateCurrent();
+    this._action(`Playing ${song.title}`);
+  }
+
+  // Tempo, time signature, metronome on, and (when already running) the pad clip.
+  _padSound(song) {
+    const s = this.state;
+    this.send('/live/song/set/tempo', [osc.f(song.bpm)]);
+    this.send('/live/song/set/signature_numerator', [song.sigNum]);
+    this.send('/live/song/set/signature_denominator', [song.sigDen]);
+    this.send('/live/song/set/metronome', [1]);
+    Object.assign(s, { tempo: song.bpm, sigNum: song.sigNum, sigDen: song.sigDen });
+    if (s.playing) {
+      const slot = this._padSlot(song);
+      if (slot !== null) this.send('/live/clip_slot/fire', [s.padRig.track, slot]);
+      else if (s.padRig.track !== null) this.send('/live/track/stop_all_clips', [s.padRig.track]);
+    }
+  }
+
+  _padSlot(song) {
+    const s = this.state;
+    const key = keyRoot(song.key);
+    if (!key) return null;
+    if (s.padRig.track === null) { this._error('No track named "Pads" in the Live set, so there\'s no pad. The click still plays.'); return null; }
+    if (!(key in this.padClips)) { this._error(`The Pads track has no clip for ${key}. Name a clip "${key}" to add one. The click still plays.`); return null; }
+    return this.padClips[key];
+  }
+
+  // Stop the pad and put Live's tempo, time signature and metronome back.
+  _padLeave() {
+    const s = this.state;
+    if (s.padRig.track !== null) this.send('/live/track/stop_all_clips', [s.padRig.track]);
+    this.send('/live/song/set/back_to_arranger', [0]);
+    if (this.saved) {
+      const v = this.saved;
+      this.saved = null;
+      this.send('/live/song/set/metronome', [v.metronome ? 1 : 0]);
+      this.send('/live/song/set/tempo', [osc.f(v.tempo)]);
+      this.send('/live/song/set/signature_numerator', [v.sigNum]);
+      this.send('/live/song/set/signature_denominator', [v.sigDen]);
+      this.send('/live/song/re_enable_automation'); // songs with tempo automation follow it again
+      Object.assign(s, { tempo: v.tempo, sigNum: v.sigNum, sigDen: v.sigDen });
+    }
+  }
+
+  // Leave the current click & pad song entirely (stopping Live if it was playing).
+  _padExit() {
+    const s = this.state;
+    if (s.pad && s.pad.playing) {
+      this.send('/live/song/stop_playing');
+      s.playing = false;
+      this.padSettleUntil = Date.now() + 800;
+    }
+    if (s.pad) this._padLeave();
+    s.pad = null;
+    this._updateCurrent();
+  }
+
   _checkQueue() {
     const s = this.state;
+    if (s.queued && s.queued.pad && s.playing) {
+      // Click & pad song queued after a Live song: stop Live on the boundary, then start it.
+      if (s.time < this._boundary() - (0.08 * s.tempo) / 60) return;
+      const id = s.queued.pad;
+      s.queued = null;
+      this.send('/live/song/stop_playing');
+      s.playing = false;
+      this.padSettleUntil = Date.now() + 1500;
+      s.pad = { id, playing: false, startBeat: null };
+      this.endHandled = null;
+      this._updateCurrent();
+      setTimeout(() => this._padPlay(), 250);
+      return;
+    }
     if (!s.queued || !s.playing) return;
     const q = this.quantBeats();
     const lead = q > 0 ? q - 0.02 : (0.15 * s.tempo) / 60; // no quantization: ~150 ms early
@@ -1004,6 +1284,7 @@ class LiveBridge extends EventEmitter {
     const sec = s.sections[cmd.index];
     const needsSection = ['jump', 'queue', 'loop'].includes(cmd.type);
     if (needsSection && !sec) throw new Error(`No section at index ${cmd.index}`);
+    if (needsSection && s.pad) this._padExit();
     const songIdx = (id) => {
       const i = s.songs.findIndex((x) => x.id === id);
       if (i < 0) throw new Error(`No song "${id}"`);
@@ -1011,9 +1292,26 @@ class LiveBridge extends EventEmitter {
     };
 
     switch (cmd.type) {
-      case 'play': this.send('/live/song/start_playing'); this._action('Play'); break;
-      case 'continue': this.send('/live/song/continue_playing'); this._action('Continue'); break;
-      case 'stop': this.send('/live/song/stop_playing'); this._action('Stop'); break;
+      case 'play':
+      case 'continue':
+        if (s.pad) {
+          if (!s.pad.playing) this._padPlay();
+          break;
+        }
+        this.send(cmd.type === 'play' ? '/live/song/start_playing' : '/live/song/continue_playing');
+        this._action(cmd.type === 'play' ? 'Play' : 'Continue');
+        break;
+      case 'stop':
+        // A click & pad song stops and stays ready; Live goes back to how it was.
+        this.send('/live/song/stop_playing');
+        if (s.pad && s.pad.playing) {
+          this.padSettleUntil = Date.now() + 800;
+          s.pad = { ...s.pad, playing: false, startBeat: null };
+          s.playing = false;
+          this._padLeave();
+        }
+        this._action('Stop');
+        break;
       case 'jump':
         // Immediate (Live still quantizes it to the next grid line while playing).
         s.queued = null;
@@ -1055,6 +1353,12 @@ class LiveBridge extends EventEmitter {
         // away (no quantize wait), whether playing or stopped.
         const song = s.songs[s.currentSong >= 0 ? s.currentSong : s.nextSong];
         if (!song) throw new Error('No song to restart');
+        if (song.kind === 'pad') {
+          if (!s.pad || s.pad.id !== song.id) this._goToPad(song, 'song');
+          else if (s.pad.playing && this.clickCue !== null) this._jump([this.clickCue]); // back to bar 1 of the click
+          this._action(`Restart ${song.title}`);
+          break;
+        }
         s.queued = null;
         if (s.loop.on) this._setLoop(false);
         this.endHandled = null;
@@ -1087,6 +1391,11 @@ class LiveBridge extends EventEmitter {
         // Pressed again while that restart is queued, or when stopped at the
         // start of a song, it goes to the previous setlist song instead.
         const song = s.songs[s.currentSong];
+        if (song && song.kind === 'pad' && s.pad && s.pad.playing) {
+          if (this.clickCue !== null) this._jump([this.clickCue]);
+          this._action(`Restart ${song.title}`);
+          break;
+        }
         const first = song && song.sections[0];
         const restartQueued = s.queued && s.queued.index === first;
         if (song && !restartQueued && (s.playing || s.time - song.start > 0.5)) {
@@ -1131,6 +1440,39 @@ class LiveBridge extends EventEmitter {
         this._editSetlist((list) => list.splice(to, 0, ...list.splice(i, 1)));
         break;
       }
+      // ---- click & pad songs ----
+      case 'addPadSong': {
+        // New click & pad song, added to the active setlist (after the current song if any).
+        const id = newPadId(this.setlist.padSongs);
+        const pad = cleanPad(cmd);
+        this._editDoc((doc) => { doc.padSongs[id] = pad; });
+        const at = s.songs.findIndex((x) => x.id === id);
+        const to = cmd.after ? s.songs.findIndex((x) => x.id === cmd.after) + 1 : s.songs.length - 1;
+        this._editSetlist((list) => {
+          const [e] = list.splice(at, 1);
+          e.skip = false;
+          list.splice(Math.max(0, Math.min(list.length, to)), 0, e);
+        });
+        this._action(`Added click & pad song: ${pad.title}`);
+        break;
+      }
+      case 'updatePadSong': {
+        if (!this.setlist.padSongs[cmd.id]) throw new Error('No such click & pad song');
+        const { type, id, ...fields } = cmd;
+        this._editDoc((doc) => { doc.padSongs[cmd.id] = cleanPad({ ...doc.padSongs[cmd.id], ...fields }); });
+        break;
+      }
+      case 'deletePadSong': {
+        if (!this.setlist.padSongs[cmd.id]) throw new Error('No such click & pad song');
+        if (s.pad && s.pad.id === cmd.id) this._padExit();
+        this._editDoc((doc) => {
+          delete doc.padSongs[cmd.id];
+          for (const l of doc.setlists) l.songs = l.songs.filter((e) => e.id !== cmd.id);
+          for (const k of Object.keys(doc.pcoLinks)) if (doc.pcoLinks[k] === cmd.id) delete doc.pcoLinks[k];
+        });
+        break;
+      }
+
       // ---- setlists ----
       case 'selectSetlist':
         if (!this.setlist.setlists.some((x) => x.name === cmd.name)) throw new Error(`No setlist "${cmd.name}"`);
@@ -1262,7 +1604,7 @@ function createPcoClient({ appId, secret, fetch = globalThis.fetch, base = BASE,
       const pl = encodeURIComponent(planId);
       const [planDoc, items] = await Promise.all([
         get(`/service_types/${st}/plans/${pl}`),
-        getAll(`/service_types/${st}/plans/${pl}/items?include=song,key&per_page=100`),
+        getAll(`/service_types/${st}/plans/${pl}/items?include=song,key,arrangement&per_page=100`),
       ]);
       const inc = new Map(items.included.map((x) => [`${x.type}:${x.id}`, x]));
       const rel = (d, name) => d.relationships && d.relationships[name] && d.relationships[name].data;
@@ -1276,6 +1618,7 @@ function createPcoClient({ appId, secret, fetch = globalThis.fetch, base = BASE,
             const a = d.attributes;
             const song = rel(d, 'song') && inc.get(`Song:${rel(d, 'song').id}`);
             const key = rel(d, 'key') && inc.get(`Key:${rel(d, 'key').id}`);
+            const arr = rel(d, 'arrangement') && inc.get(`Arrangement:${rel(d, 'arrangement').id}`);
             return {
               id: d.id,
               type: a.item_type === 'song' ? 'song' : a.item_type === 'header' ? 'header' : a.item_type === 'media' ? 'media' : 'item',
@@ -1285,6 +1628,8 @@ function createPcoClient({ appId, secret, fetch = globalThis.fetch, base = BASE,
               key: a.key_name || (key && (key.attributes.starting_key || key.attributes.name)) || '',
               length: a.length || 0,
               notes: a.description || '',
+              bpm: (arr && Number(arr.attributes.bpm)) || null,
+              meter: (arr && arr.attributes.meter) || null,
             };
           }),
       };
@@ -1308,7 +1653,10 @@ const { suggestMatches } = require('./songs');
 function createPcoRoutes({ client, bridge }) {
   const need = () => { if (!client) throw new Error('Planning Center isn’t set up yet. On the Mac, run: npm run pco-setup'); };
   // All Live songs in arrangement order, for the match pickers.
-  const liveSongs = () => bridge.state.songs.slice().sort((a, b) => a.start - b.start).map((s) => ({ id: s.id, title: s.title, start: s.start }));
+  // Click & pad songs come after them, so plan songs can match those too.
+  const liveSongs = () => bridge.state.songs.slice()
+    .sort((a, b) => (a.start === null ? Infinity : a.start) - (b.start === null ? Infinity : b.start))
+    .map((s) => ({ id: s.id, title: s.title, kind: s.kind === 'pad' ? 'pad' : 'live' }));
 
   return async function handle(method, route, query = {}, body = {}) {
     if (method === 'GET' && route === 'status') return { configured: !!client };
@@ -1359,12 +1707,14 @@ const plans = {
 
 const song = (id, title) => ({ type: 'Song', id, attributes: { title } });
 const key = (id, k) => ({ type: 'Key', id, attributes: { name: 'Default', starting_key: k } });
+const arrangement = (id, bpm, meter) => ({ type: 'Arrangement', id, attributes: { name: 'Default', bpm, meter } });
 const item = (id, sequence, item_type, title, extra = {}, rel = {}) => ({
   type: 'Item', id,
   attributes: { title, item_type, sequence, length: extra.length || 0, key_name: extra.key_name || null, description: extra.description || null },
   relationships: {
     song: { data: rel.song ? { type: 'Song', id: rel.song } : null },
     key: { data: rel.key ? { type: 'Key', id: rel.key } : null },
+    arrangement: { data: rel.arrangement ? { type: 'Arrangement', id: rel.arrangement } : null },
   },
 });
 
@@ -1376,12 +1726,12 @@ const items = {
       item('3', 3, 'song', 'Glass Harbor', { length: 300, key_name: 'G', description: 'Acoustic start, full band at verse 2' }, { song: '5001', key: '8001' }),
       item('4', 4, 'song', 'Paper Lanterns', { length: 270 }, { song: '5003', key: '8003' }),
       item('5', 5, 'item', 'Announcements', { length: 240 }),
-      item('6', 6, 'song', 'Morning Tide', { length: 280, key_name: 'D' }, { song: '5009' }),
+      item('6', 6, 'song', 'Morning Tide', { length: 280, key_name: 'D' }, { song: '5009', arrangement: '7009' }),
       item('7', 7, 'song', 'Low Orbit (Acoustic)', { length: 330, key_name: 'Bb' }, { song: '5002' }),
       item('8', 8, 'header', 'Message'),
       item('9', 9, 'item', 'Sermon', { length: 1800 }),
     ],
-    included: [song('5001', 'Glass Harbor'), song('5003', 'Paper Lanterns'), song('5009', 'Morning Tide'), song('5002', 'Low Orbit (Acoustic)'), key('8001', 'G'), key('8003', 'E')],
+    included: [song('5001', 'Glass Harbor'), song('5003', 'Paper Lanterns'), song('5009', 'Morning Tide'), song('5002', 'Low Orbit (Acoustic)'), key('8001', 'G'), key('8003', 'E'), arrangement('7009', 68, '6/8')],
   },
   9002: { data: [item('20', 1, 'song', 'Low Orbit', { key_name: 'A' }, { song: '5002' })], included: [song('5002', 'Low Orbit')] },
   8999: { data: [item('30', 1, 'song', 'Glass Harbor', {}, { song: '5001' })], included: [song('5001', 'Glass Harbor')] },
@@ -1416,7 +1766,7 @@ function createSampleFetch({ calls = [] } = {}) {
       const page = Number(u.searchParams.get('page') || 1);
       const half = Math.ceil(doc.data.length / 2);
       const data = page === 1 ? doc.data.slice(0, half) : doc.data.slice(half);
-      const links = page === 1 && doc.data.length > half ? { next: `${BASE}${path}?include=song,key&per_page=100&page=2` } : {};
+      const links = page === 1 && doc.data.length > half ? { next: `${BASE}${path}?include=song,key,arrangement&per_page=100&page=2` } : {};
       return json(200, { data, included: doc.included, links });
     }
     return json(404, {});
@@ -1454,6 +1804,7 @@ const COUNT_IN_SET = {
     ['Count In', 0], ['Glass Harbor: Intro', 4], ['Verse', 20], ['Chorus', 52], ['Outro', 84], ['END', 100],
     ['Count In', 104], ['Low Orbit: Intro', 108], ['Verse', 124], ['Chorus', 156], ['Bridge', 188], ['Last Chorus', 204], ['END', 236],
     ['Count In', 240], ['Paper Lanterns: Intro', 244], ['Verse', 260], ['Chorus', 292], ['Outro', 324], ['END', 340],
+    ['Click & Pad', 352],
   ],
   songLength: 348,
 };
@@ -1478,6 +1829,15 @@ function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 
     // Continue resumes from there.
     marker: 0,
     stopPos: null,
+    metronome: false,
+    // Tracks; "Pads" holds one Session clip per key (two slots left empty).
+    tracks: [
+      { name: 'Click', clips: [] },
+      { name: 'Pads', clips: ['C', null, 'C#', 'D', 'Eb Pad', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'] },
+    ],
+    playingClip: null, // { track, slot }
+    backToArranger: false,
+    events: [], // what the bridge asked for, for tests
     jumps: [], // history: { to, at } for tests
   };
 
@@ -1500,6 +1860,8 @@ function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 
     loop: () => [song.loop ? 1 : 0],
     loop_start: () => [osc.f(song.loopStart)],
     loop_length: () => [osc.f(song.loopLength)],
+    metronome: () => [song.metronome ? 1 : 0],
+    track_names: () => song.tracks.map((t) => t.name),
     cue_points: () => song.cues.flatMap(([n, t]) => [n, osc.f(t)]),
   };
 
@@ -1515,6 +1877,11 @@ function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 
       if (log && !address.includes('/get/')) console.log('←', address, args.join(' '));
       const v = args[0];
       if (address === '/live/test') { reply('/live/test', ['ok']); continue; }
+      if (address === '/live/track/get/clips/name') {
+        const t = song.tracks[v];
+        if (t) reply(address, [v, ...t.clips.map((c) => c || '')]);
+        continue;
+      }
       const get = address.match(/^\/live\/song\/get\/(\w+)$/);
       if (get && getters[get[1]]) { reply(address, getters[get[1]]()); continue; }
       switch (address) {
@@ -1522,8 +1889,28 @@ function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 
         case '/live/song/continue_playing': if (!song.playing && song.stopPos !== null) song.time = song.stopPos; song.stopPos = null; song.playing = true; break;
         case '/live/song/stop_playing':
           if (song.playing) { song.stopPos = song.time; song.time = song.marker; }
-          song.playing = false; song.pendingJump = null; break;
+          song.playing = false; song.pendingJump = null; song.playingClip = null; break;
         case '/live/song/set/loop': song.loop = !!v; break;
+        case '/live/song/set/tempo': song.tempo = v; song.events.push(['tempo', v]); break;
+        case '/live/song/set/signature_numerator': song.sigNum = v; song.events.push(['sigNum', v]); break;
+        case '/live/song/set/signature_denominator': song.sigDen = v; song.events.push(['sigDen', v]); break;
+        case '/live/song/set/metronome': song.metronome = !!v; song.events.push(['metronome', !!v]); break;
+        case '/live/song/set/back_to_arranger': song.backToArranger = !!v; break;
+        case '/live/song/re_enable_automation': song.events.push(['reEnableAutomation']); break;
+        case '/live/clip_slot/fire': {
+          // Like Live: launching a clip while stopped starts the transport.
+          const [track, slot] = args;
+          if (!song.tracks[track] || !song.tracks[track].clips[slot]) break;
+          song.playingClip = { track, slot, name: song.tracks[track].clips[slot] };
+          song.backToArranger = true;
+          song.events.push(['fire', song.playingClip.name]);
+          if (!song.playing) { song.time = song.marker; song.stopPos = null; song.playing = true; }
+          break;
+        }
+        case '/live/track/stop_all_clips':
+          song.events.push(['stopClips']);
+          if (song.playingClip && song.playingClip.track === v) song.playingClip = null;
+          break;
         case '/live/song/set/loop_start': song.loopStart = v; break;
         case '/live/song/set/loop_length': song.loopLength = v; break;
         case '/live/song/set/current_song_time':
@@ -1560,7 +1947,7 @@ function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 
       } else {
         song.time = next;
       }
-      if (song.time >= song.songLength) { song.playing = false; song.time = song.songLength; }
+      // Like Live, the transport keeps running past the end of the arrangement.
     }
   }, 5);
 
@@ -1656,6 +2043,14 @@ ready.then(() => {
     .then((r) => { if (r && !r.ok) problem(r.error); })
     .catch(() => problem('Can’t reach the bridge. Is npm start still running?'));
 
+  // ---- click & pad song helpers ----
+  const PAD_KEYS = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+  const isPad = (x) => !!x && x.kind === 'pad';
+  // Length in seconds: Live songs from their locators, click & pad songs as set.
+  const dur = (x) => (isPad(x) ? x.length || 0 : sec2(x.end - x.start));
+  const padElapsed = (s) => (s.pad && s.pad.playing && s.pad.startBeat !== null ? Math.max(0, sec2(s.time - s.pad.startBeat)) : 0);
+  const songProgress = (s, x) => (isPad(x) ? (x.length ? padElapsed(s) / x.length : 0) : (s.time - x.start) / (x.end - x.start));
+
   // ---- formatting ----
   const sec2 = (b) => (st ? (b * 60) / st.tempo : 0);
   const clock = (s) => {
@@ -1707,6 +2102,7 @@ ready.then(() => {
   function setEditing(on) {
     editing = on;
     $('doneBtn').hidden = !on;
+    $('addPadBtn').hidden = !on;
     listKey = '';
     if (on) { prefs.view = 'setlist'; savePrefs(); }
     if (st) render(st);
@@ -1720,6 +2116,13 @@ ready.then(() => {
     if (el('[data-jump]')) { prefs.jump = el('[data-jump]').dataset.jump; return savePrefs(); }
     if (el('[data-opt]')) { const k = el('[data-opt]').dataset.opt; prefs[k] = !prefs[k]; listKey = ''; savePrefs(); return st && render(st); }
     if (el('#editOpt')) { setMenu(false); return setEditing(true); }
+    if (el('#addPadBtn')) return send({ type: 'addPadSong', title: 'New song', after: st && st.songs[st.currentSong] ? st.songs[st.currentSong].id : undefined });
+    if (el('[data-padel]')) {
+      const b = el('[data-padel]');
+      if (!b.classList.contains('armed')) { b.classList.add('armed'); b.textContent = 'Tap again'; setTimeout(() => { b.classList.remove('armed'); b.textContent = 'Delete'; }, 3000); return; }
+      return send({ type: 'deletePadSong', id: el('.song').dataset.id });
+    }
+
     if (el('#searchBtn')) return openPanel('search');
     if (el('#setPick')) return openPanel('sheet');
     if (el('#results li')) return chooseSong(el('#results li').dataset.id);
@@ -1767,6 +2170,13 @@ ready.then(() => {
     const li = e.target.closest('.song');
     if (!li) return;
     const id = li.dataset.id;
+    const pf = e.target.dataset.pf;
+    if (pf) {
+      const v = e.target.value;
+      if (pf === 'sig') { const [sigNum, sigDen] = v.split('/').map(Number); return send({ type: 'updatePadSong', id, sigNum, sigDen }); }
+      if (pf === 'length') { const m = v.trim().match(/^(\d+)(?::(\d{1,2}))?$/); return send({ type: 'updatePadSong', id, length: m ? (m[2] === undefined ? Number(m[1]) * 60 : Number(m[1]) * 60 + Number(m[2])) : 0 }); }
+      return send({ type: 'updatePadSong', id, [pf]: v });
+    }
     if (e.target.matches('select')) send({ type: 'updateSong', id, after: e.target.value });
     if (e.target.matches('input')) send({ type: 'updateSong', id, skip: e.target.checked });
     if (e.target.matches('textarea')) send({ type: 'updateSong', id, notes: e.target.value });
@@ -1852,9 +2262,17 @@ ready.then(() => {
     $('playBtn').setAttribute('aria-label', s.playing ? 'Stop' : 'Play');
     $('playIcon').innerHTML = s.playing ? '<path d="M6 6h12v12H6z"/>' : '<path d="M7 4.5v15L20 12z"/>';
     $('loopBtn').classList.toggle('on', s.loop.on);
+    // What the Live set offers for click & pad songs.
+    const r = s.padRig || {};
+    const hasArea = r.clickArea !== null && r.clickArea !== undefined;
+    const hasTrack = r.track !== null && r.track !== undefined;
+    $('padRig').innerHTML = `<span>Click &amp; pad in Live<small>${hasArea ? '✓ Click &amp; Pad locator' : '✗ No “Click &amp; Pad” locator: add one after your last song'} · ${hasTrack ? `✓ Pads track (${r.keys.length ? r.keys.join(' ') : 'no key clips yet'})` : '✗ No track named “Pads”'}</small></span>`;
+    $('loopBtn').disabled = isPad(song);
     $('loopBtn').setAttribute('aria-pressed', String(s.loop.on));
-    $('chip').hidden = !q;
-    if (q) {
+    const qPad = s.queued && s.queued.pad && s.songs.find((x) => x.id === s.queued.pad);
+    $('chip').hidden = !q && !qPad;
+    if (qPad) $('chipText').textContent = qPad.title;
+    if (q && !qPad) {
       const qs = s.songs.find((x) => x.id === q.songId);
       $('chipText').textContent = qs && (!song || qs.id !== song.id) ? qs.title : q.label;
     }
@@ -1872,20 +2290,26 @@ ready.then(() => {
   function renderPerformance(s, song, inSong, cur, inLoop) {
     const playable = s.songs.filter((x) => !x.skip);
     const n = song ? playable.indexOf(song) : -1;
-    $('songPos').textContent = song ? `${n >= 0 ? `${n + 1} of ${playable.length}` : 'Skipped'}${inSong ? '' : ' · up next'}${song.key ? ` · Key ${song.key}` : ''}` : '';
+    $('songPos').textContent = song ? `${n >= 0 ? `${n + 1} of ${playable.length}` : 'Skipped'}${inSong ? '' : ' · up next'}${isPad(song) ? ` · ${song.bpm} BPM · ${song.sigNum}/${song.sigDen}` : ''}${song.key ? ` · Key ${song.key}` : ''}` : '';
     $('songTitle').textContent = song ? song.title : s.sections.length ? '—' : 'No songs found';
-    $('secName').textContent = inSong && cur ? cur.label : '';
+    $('secName').textContent = isPad(song) && inSong ? (s.pad && s.pad.playing ? 'Click & pad' : 'Click & pad · ready') : inSong && cur ? cur.label : '';
     $('secName').classList.toggle('loop', inLoop);
     const allNotes = song ? [song.notes, song.planNotes].filter(Boolean).join('\n') : '';
     $('notes').hidden = !allNotes;
     $('notes').textContent = allNotes;
-    $('elapsed').textContent = song && inSong ? clock(sec2(s.time - song.start)) : '0:00';
-    $('remain').textContent = song ? `−${clock(sec2(song.end - (inSong ? s.time : song.start)))}` : '0:00';
+    if (isPad(song)) {
+      const el = inSong ? padElapsed(s) : 0;
+      $('elapsed').textContent = clock(el);
+      $('remain').textContent = song.length ? (el > song.length ? `+${clock(el - song.length)}` : `−${clock(song.length - el)}`) : clock(el);
+    } else {
+      $('elapsed').textContent = song && inSong ? clock(sec2(s.time - song.start)) : '0:00';
+      $('remain').textContent = song ? `−${clock(sec2(song.end - (inSong ? s.time : song.start)))}` : '0:00';
+    }
 
-    const key = song ? song.id + song.sections.join() : '';
+    const key = song ? song.id + song.sections.join() + (isPad(song) ? 'pad' : '') : '';
     if (key !== barKey) {
       barKey = key;
-      $('bar').innerHTML = song ? song.sections.map((i) => { const x = s.sections[i]; return `<button class="seg" data-sec="${i}" style="flex-grow:${x.end - x.start}"><div class="fill"></div><span>${esc(x.label)}</span></button>`; }).join('') : '';
+      $('bar').innerHTML = isPad(song) ? '<div class="seg current"><div class="fill"></div><span>Click &amp; pad</span></div>' : song ? song.sections.map((i) => { const x = s.sections[i]; return `<button class="seg" data-sec="${i}" style="flex-grow:${x.end - x.start}"><div class="fill"></div><span>${esc(x.label)}</span></button>`; }).join('') : '';
     }
     document.querySelectorAll('#bar .seg').forEach((el) => {
       const i = Number(el.dataset.sec), x = s.sections[i], isCur = inSong && i === s.current;
@@ -1895,9 +2319,18 @@ ready.then(() => {
       el.classList.toggle('queued', !!s.queued && s.queued.index === i);
       el.firstChild.style.width = isCur ? `${Math.min(100, ((s.time - x.start) / (x.end - x.start)) * 100)}%` : '';
     });
-    const a = inLoop ? s.loop.start : cur ? cur.start : 0, b = inLoop ? loopEnd(s) : cur ? cur.end : 1;
-    $('secbar').classList.toggle('loop', inLoop);
-    $('secbar').firstChild.style.width = inSong ? `${Math.min(100, ((s.time - a) / (b - a)) * 100)}%` : '0';
+    if (isPad(song)) {
+      // Song bar: through the song's length. Thin bar: through the current bar of the click.
+      const fill = $('bar').querySelector('.fill');
+      if (fill) fill.style.width = `${Math.min(100, songProgress(s, song) * 100)}%`;
+      const barSec = (60 / song.bpm) * song.sigNum;
+      $('secbar').classList.remove('loop');
+      $('secbar').firstChild.style.width = inSong && s.pad && s.pad.playing ? `${((padElapsed(s) % barSec) / barSec) * 100}%` : '0';
+    } else {
+      const a = inLoop ? s.loop.start : cur ? cur.start : 0, b = inLoop ? loopEnd(s) : cur ? cur.end : 1;
+      $('secbar').classList.toggle('loop', inLoop);
+      $('secbar').firstChild.style.width = inSong ? `${Math.min(100, ((s.time - a) / (b - a)) * 100)}%` : '0';
+    }
 
     const nx = inSong ? s.songs[s.nextSong] : null;
     $('next').innerHTML = !song ? '' : !inSong ? '<span class="l">Press play to start</span>'
@@ -1908,7 +2341,7 @@ ready.then(() => {
   function renderSetlist(s, song, inSong) {
     const playable = s.songs.filter((x) => !x.skip);
     $('setName').textContent = s.activeSetlist || 'Setlist';
-    $('setSummary').textContent = s.songs.length ? `${playable.length} songs · ${clock(playable.reduce((a, x) => a + sec2(x.end - x.start), 0))}${s.plan ? ' · from Planning Center' : ''}` : '';
+    $('setSummary').textContent = s.songs.length ? `${playable.length} songs · ${clock(playable.reduce((a, x) => a + dur(x), 0))}${s.plan ? ' · from Planning Center' : ''}` : '';
     const isOpen = (x, i) => !editing && (opened.has(x.id) || (prefs.expand && i === s.currentSong));
     const key = JSON.stringify([editing, prefs.expand, [...opened], s.currentSong, Math.round(s.tempo), s.plan, s.songs.map((x) => [x.id, x.notes, x.skip, x.after, x.sections, x.key])]);
     // Planning Center items that aren't songs (and plan songs missing from Live),
@@ -1924,12 +2357,21 @@ ready.then(() => {
         ? `<div class="empty">No songs yet. In Live's Arrangement View, name a locator in each song <b>Song Title: Intro</b> (a count-in before it can be called just <b>Count In</b>), and add one named <b>END</b> where each song stops.</div>`
         : s.songs.map((x, i) => {
           const num = x.skip ? '–' : ++n;
-          const head = `<div class="row"><div class="fill"></div><span class="num">${num}</span><span class="t">${esc(x.title)}${x.key ? `<span class="keytag">${esc(x.key)}</span>` : ''}</span><span class="d">${clock(sec2(x.end - x.start))}</span>${editing ? `<button class="grip" aria-label="Drag to reorder"><svg viewBox="0 0 24 24"><path d="M9 5a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3Zm6 0a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3ZM9 10.5a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3Zm6 0a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3ZM9 16a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3Zm6 0a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3Z"/></svg></button>` : `<button class="chev" aria-label="Show sections"><svg viewBox="0 0 24 24"><path d="m9 6-1.4 1.4 4.6 4.6-4.6 4.6L9 18l6-6z"/></svg></button>`}</div>`;
+          const head = `<div class="row"><div class="fill"></div><span class="num">${num}</span><span class="t">${esc(x.title)}${x.key ? `<span class="keytag">${esc(x.key)}</span>` : ''}</span>${isPad(x) ? '<span class="padtag">Click &amp; pad</span>' : ''}<span class="d">${dur(x) ? clock(dur(x)) : '—'}</span>${editing ? `<button class="grip" aria-label="Drag to reorder"><svg viewBox="0 0 24 24"><path d="M9 5a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3Zm6 0a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3ZM9 10.5a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3Zm6 0a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3ZM9 16a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3Zm6 0a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3Z"/></svg></button>` : isPad(x) ? '<span class="chev"></span>' : `<button class="chev" aria-label="Show sections"><svg viewBox="0 0 24 24"><path d="m9 6-1.4 1.4 4.6 4.6-4.6 4.6L9 18l6-6z"/></svg></button>`}</div>`;
           if (editing) {
-            return `<li class="song${x.skip ? ' skip' : ''}" data-id="${esc(x.id)}">${head}<div class="ed"><div class="r">
+            const sigs = ['2/4', '3/4', '4/4', '5/4', '6/4', '6/8', '7/8', '9/8', '12/8'];
+            const sig = `${x.sigNum}/${x.sigDen}`;
+            const padEd = isPad(x) ? `<div class="padfields">
+              <label class="ti">Title<input data-pf="title" value="${esc(x.title)}" maxlength="80"></label>
+              <label>BPM<input data-pf="bpm" type="number" inputmode="decimal" min="20" max="300" step="0.1" value="${x.bpm}"></label>
+              <label>Time<select data-pf="sig">${(sigs.includes(sig) ? sigs : [sig, ...sigs]).map((v) => `<option${v === sig ? ' selected' : ''}>${v}</option>`).join('')}</select></label>
+              <label>Pad key<select data-pf="key">${['', ...PAD_KEYS].map((k) => `<option value="${k}"${k === x.padKey ? ' selected' : ''}>${k || 'No pad'}</option>`).join('')}</select></label>
+              <label>Length<input data-pf="length" placeholder="m:ss" value="${x.length ? clock(x.length) : ''}"></label>
+            </div>` : '';
+            return `<li class="song${x.skip ? ' skip' : ''}" data-id="${esc(x.id)}">${head}<div class="ed">${padEd}<div class="r">
               <button data-ed="up" ${i ? '' : 'disabled'} aria-label="Move up">↑</button><button data-ed="down" ${i < s.songs.length - 1 ? '' : 'disabled'} aria-label="Move down">↓</button>
               <select aria-label="At the end"><option value="stop"${x.after === 'stop' ? ' selected' : ''}>Stop at the end</option><option value="next"${x.after === 'next' ? ' selected' : ''}>Play into next song</option></select>
-              <label><input type="checkbox"${x.skip ? ' checked' : ''}> Skip</label></div>
+              <label><input type="checkbox"${x.skip ? ' checked' : ''}> Skip</label>${isPad(x) ? '<button class="danger" data-padel>Delete</button>' : ''}</div>
               <textarea placeholder="Notes for the stage" aria-label="Notes">${esc(x.notes)}</textarea></div></li>`;
           }
           const secs = isOpen(x, i) ? `<ul class="secs">${x.sections.map((j) => `<li class="row" data-sec="${j}"><div class="fill"></div><span class="t">${esc(s.sections[j].label)}</span><span class="lp"></span><span class="d">${clock(sec2(s.sections[j].end - s.sections[j].start))}</span></li>`).join('')}</ul>` : '';
@@ -1944,8 +2386,8 @@ ready.then(() => {
       if (!x) return;
       const isCur = i === s.currentSong;
       li.classList.toggle('current', isCur);
-      li.classList.toggle('queued', !!qSec && qSec.songId === x.id && x.sections[0] === s.queued.index && !isCur);
-      li.querySelector('.row .fill').style.width = isCur ? `${Math.min(100, ((s.time - x.start) / (x.end - x.start)) * 100)}%` : '0';
+      li.classList.toggle('queued', !isCur && ((!!qSec && qSec.songId === x.id && x.sections[0] === s.queued.index) || (!!s.queued && s.queued.pad === x.id)));
+      li.querySelector('.row .fill').style.width = isCur ? `${Math.min(100, songProgress(s, x) * 100)}%` : '0';
       li.querySelectorAll('.secs .row').forEach((r) => {
         const j = Number(r.dataset.sec), sec = s.sections[j], c = isCur && j === s.current;
         r.classList.toggle('current', c);
@@ -1963,11 +2405,14 @@ ready.then(() => {
   function beatLoop() {
     requestAnimationFrame(beatLoop);
     if (!st) return;
-    const on = prefs.beats && st.playing;
+    let on, n, beat;
+    on = prefs.beats && st.playing;
     const ahead = st.playing ? Math.min(0.5, (performance.now() - recvAt) / 1000) * (st.tempo / 60) : 0;
     const t = st.time + ahead;
-    const beatLen = 4 / st.sigDen, n = Math.max(1, Math.min(16, st.sigNum)), bar = n * beatLen;
-    const beat = Math.floor((((t % bar) + bar) % bar) / beatLen + 1e-6);
+    const beatLen = 4 / st.sigDen, bar = Math.max(1, Math.min(16, st.sigNum)) * beatLen;
+    n = Math.max(1, Math.min(16, st.sigNum));
+    beat = Math.floor((((t % bar) + bar) % bar) / beatLen + 1e-6);
+
     const key = `${prefs.beats}|${on}|${n}|${beat}`;
     if (key === lastBeatKey) return;
     lastBeatKey = key;
@@ -1985,10 +2430,10 @@ ready.then(() => {
   function setTimeLeft(s) {
     // Rest of the current song plus every song still to come in setlist order.
     const cur = s.songs[s.currentSong];
-    let beats = cur ? cur.end - Math.max(s.time, cur.start) : 0;
+    let left = !cur ? 0 : isPad(cur) ? Math.max(0, cur.length - padElapsed(s)) : sec2(cur.end - Math.max(s.time, cur.start));
     const from = cur ? s.currentSong + 1 : Math.max(0, s.nextSong);
-    for (let i = from; i < s.songs.length; i++) if (!s.songs[i].skip && i >= 0) beats += s.songs[i].end - s.songs[i].start;
-    return sec2(beats);
+    for (let i = from; i < s.songs.length; i++) if (!s.songs[i].skip && i >= 0) left += dur(s.songs[i]);
+    return left;
   }
   function renderClock() {
     const now = new Date(Date.now() + clockOffset);
@@ -2030,7 +2475,7 @@ ready.then(() => {
     $('results').innerHTML = hits.length ? hits.map(({ x, num }, i) => {
       const k = st.songs.indexOf(x);
       const tag = k === st.currentSong ? '<span class="tag cur">Now</span>' : k === st.nextSong ? '<span class="tag">Next</span>' : x.skip ? '<span class="tag">Skipped</span>' : '';
-      return `<li role="option" data-id="${esc(x.id)}" aria-selected="${i === searchSel}"><span class="num">${num}</span><span class="t">${esc(x.title)}</span>${tag}<span class="tag">${clock(sec2(x.end - x.start))}</span></li>`;
+      return `<li role="option" data-id="${esc(x.id)}" aria-selected="${i === searchSel}"><span class="num">${num}</span><span class="t">${esc(x.title)}</span>${tag}<span class="tag">${dur(x) ? clock(dur(x)) : ''}</span></li>`;
     }).join('') : '<div class="none">No song matches</div>';
     const sel = $('results').querySelector('[aria-selected=true]');
     if (sel) sel.scrollIntoView({ block: 'nearest' });
@@ -2086,7 +2531,7 @@ ready.then(() => {
         $('pcoTitle').textContent = 'Check the song matches';
         const r = await pcoCall('GET', 'plan', { st: pcoState.st, plan: pcoState.plan });
         pcoState.review = r;
-        const opts = (sel) => `<option value="">Not in my Live set</option>` + r.liveSongs.map((x) => `<option value="${esc(x.id)}"${x.id === sel ? ' selected' : ''}>${esc(x.title)}</option>`).join('');
+        const opts = (sel) => `<option value="">Not in my Live set</option><option value="new-pad">New click &amp; pad song</option>` + r.liveSongs.map((x) => `<option value="${esc(x.id)}"${x.id === sel ? ' selected' : ''}>${esc(x.title)}${x.kind === 'pad' ? ' (click & pad)' : ''}</option>`).join('');
         const how = { linked: 'Linked before', title: 'Matched by title', none: 'No match found. Pick the Live song, or leave it out' };
         $('pcoBody').innerHTML = `<div class="msg" style="padding:10px 12px">${esc(r.plan.dates)}${r.plan.title ? ` · ${esc(r.plan.title)}` : ''}</div>` + r.items.map((it) => {
           if (it.type !== 'song') return `<div class="it nonsong">${it.type === 'header' ? `<b>${esc(it.title)}</b>` : esc(it.title)}</div>`;

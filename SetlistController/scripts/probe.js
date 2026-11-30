@@ -54,6 +54,28 @@ sock.bind(Number(process.env.LISTEN_PORT || 11001), async () => {
     const [t2] = await ask('current_song_time');
     say(Math.abs(t2 - cues[1]) < 8, `Jump to first locator "${cues[0]}" (beat ${cues[1]}): now at ${t2.toFixed(2)}`);
   }
+  // Click & pad songs: a "Pads" track with one clip per key, a "Click & Pad"
+  // locator, and Live's metronome.
+  const names = (await ask('track_names')) || [];
+  const padIdx = names.findIndex((n) => typeof n === 'string' && /^\s*pads?\s*$/i.test(n));
+  say(padIdx >= 0, padIdx >= 0 ? `Pads track found (track ${padIdx + 1} of ${names.length})` : `No track named "Pads" (tracks: ${names.slice(0, 8).join(', ')}${names.length > 8 ? ', …' : ''})`);
+  if (padIdx >= 0) {
+    replies.length = 0;
+    send('/live/track/get/clips/name', [padIdx]);
+    await wait(400);
+    const r = replies.find((x) => x.address === '/live/track/get/clips/name');
+    const clipNames = r ? r.args.filter((x) => typeof x === 'string' && x) : [];
+    say(clipNames.length > 0, r ? `Pads clips: ${clipNames.join(', ') || '(none)'}` : 'No reply listing the Pads clips');
+  }
+  const hasArea = cues.some((x, i) => i % 2 === 0 && /^\s*click\s*(&|and|\+)?\s*pads?\s*$/i.test(x));
+  say(hasArea, hasArea ? '"Click & Pad" locator found' : 'No "Click & Pad" locator (click & pad songs will use the last END, if it is the last locator)');
+  const [met] = (await ask('metronome')) || [];
+  send('/live/song/set/metronome', [met ? 0 : 1]);
+  await wait(250);
+  const [met2] = (await ask('metronome')) || [];
+  send('/live/song/set/metronome', [met ? 1 : 0]); // put it back
+  say(Boolean(met2) !== Boolean(met), `Turn Live's metronome on and off: ${Boolean(met2) !== Boolean(met) ? 'works' : 'Live ignored it'}`);
+
   console.log('\nCopy these lines into the chat if something shows ✗.');
   sock.close();
 });

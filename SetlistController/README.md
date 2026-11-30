@@ -67,6 +67,25 @@ Load a Planning Center Services plan as a setlist. This is **read-only**: the ap
 
 To try it without a token, run `PCO_FAKE=1 npm start`, which uses built-in sample plans.
 
+### Click & pad songs
+
+For songs that aren't in your Ableton arrangement, a click & pad song plays Live's own metronome at the song's tempo and time signature, with a pad in the song's key. Everything comes out of Live, through your usual routing.
+
+**One-time setup in Live:**
+1. **A `Click & Pad` locator.** Put it in an empty part of the arrangement, after your last song. Click & pad songs play from there, because Live's metronome only sounds while the transport runs. Without it, the last locator is used if it's an `END`.
+2. **A track named `Pads`.** Give it one Session clip per key, named by the key: `C`, `C#` or `Db`, `D` … `B`. Names like `Eb Pad` also work. Set the clips to loop. The track should be empty in the arrangement.
+3. **The metronome:** route Live's cue output (where the metronome goes) to your in-ear mix, as you normally would.
+
+The gear menu shows a ✓ or ✗ for the locator and the Pads track, and which key clips it found. `npm run probe` checks the same things against your Live set.
+
+**Making one:** in Edit setlist, tap **+ Click & pad song**. Set the title, BPM, time signature, pad key (or "No pad") and, optionally, a length for the set timer. BPM counts the bottom number of the time signature, so 6/8 at 72 means 72 eighth notes a minute. In Planning Center's review screen, you can also choose **New click & pad song** for a plan song that isn't in your Live set. It takes the plan's key, and the arrangement's BPM and meter when Planning Center has them.
+
+**What happens:**
+- **Play:** the app sets Live's tempo and time signature, turns the metronome on, moves to the Click & Pad locator, and launches that key's pad clip. Launching the clip starts the transport.
+- **Stop, or moving on to a Live song:** the pad stops, the metronome goes back to how it was, and Live's tempo and time signature are restored. It also asks Live to re-enable tempo automation, so the next song plays at its own tempo.
+- **From one click & pad song to another while playing:** the tempo changes straight away, and the new pad clip comes in on Live's next launch step, so it crossfades if your clips are set up that way.
+- **Queued after a Live song:** it starts where that Live song (or section) ends.
+
 ### On stage
 
 There are two views. Switch between them at the top left:
@@ -151,6 +170,7 @@ The tests run the real bridge against the simulator over UDP. They check that qu
   - `{"type":"moveSong","id":"…","to":0}`
   - `{"type":"selectSetlist","name":"…"}`, `{"type":"newSetlist","name":"…"}` (copy of the current one), `{"type":"renameSetlist","to":"…"}`, `{"type":"deleteSetlist"}`
   - `{"type":"setTarget","time":"21:30"}` (or `null`), `{"type":"resetSetTimer"}`
+  - `{"type":"addPadSong","title":"…","bpm":72,"sigNum":6,"sigDen":8,"key":"D","length":210}`, `{"type":"updatePadSong","id":"pad:…",…}`, `{"type":"deletePadSong","id":"pad:…"}`
   - `{"type":"refresh"}` re-reads the locators. They are also re-read every 2 seconds.
 
 `index` is the section's position in `state.sections`, which is sorted by time.

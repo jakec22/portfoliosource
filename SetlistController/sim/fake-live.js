@@ -24,6 +24,7 @@ const COUNT_IN_SET = {
     ['Count In', 0], ['Glass Harbor: Intro', 4], ['Verse', 20], ['Chorus', 52], ['Outro', 84], ['END', 100],
     ['Count In', 104], ['Low Orbit: Intro', 108], ['Verse', 124], ['Chorus', 156], ['Bridge', 188], ['Last Chorus', 204], ['END', 236],
     ['Count In', 240], ['Paper Lanterns: Intro', 244], ['Verse', 260], ['Chorus', 292], ['Outro', 324], ['END', 340],
+    ['Click & Pad', 352],
   ],
   songLength: 348,
 };
@@ -48,6 +49,15 @@ function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 
     // Continue resumes from there.
     marker: 0,
     stopPos: null,
+    metronome: false,
+    // Tracks; "Pads" holds one Session clip per key (two slots left empty).
+    tracks: [
+      { name: 'Click', clips: [] },
+      { name: 'Pads', clips: ['C', null, 'C#', 'D', 'Eb Pad', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'] },
+    ],
+    playingClip: null, // { track, slot }
+    backToArranger: false,
+    events: [], // what the bridge asked for, for tests
     jumps: [], // history: { to, at } for tests
   };
 
@@ -70,6 +80,8 @@ function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 
     loop: () => [song.loop ? 1 : 0],
     loop_start: () => [osc.f(song.loopStart)],
     loop_length: () => [osc.f(song.loopLength)],
+    metronome: () => [song.metronome ? 1 : 0],
+    track_names: () => song.tracks.map((t) => t.name),
     cue_points: () => song.cues.flatMap(([n, t]) => [n, osc.f(t)]),
   };
 
@@ -85,6 +97,11 @@ function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 
       if (log && !address.includes('/get/')) console.log('←', address, args.join(' '));
       const v = args[0];
       if (address === '/live/test') { reply('/live/test', ['ok']); continue; }
+      if (address === '/live/track/get/clips/name') {
+        const t = song.tracks[v];
+        if (t) reply(address, [v, ...t.clips.map((c) => c || '')]);
+        continue;
+      }
       const get = address.match(/^\/live\/song\/get\/(\w+)$/);
       if (get && getters[get[1]]) { reply(address, getters[get[1]]()); continue; }
       switch (address) {
@@ -92,8 +109,28 @@ function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 
         case '/live/song/continue_playing': if (!song.playing && song.stopPos !== null) song.time = song.stopPos; song.stopPos = null; song.playing = true; break;
         case '/live/song/stop_playing':
           if (song.playing) { song.stopPos = song.time; song.time = song.marker; }
-          song.playing = false; song.pendingJump = null; break;
+          song.playing = false; song.pendingJump = null; song.playingClip = null; break;
         case '/live/song/set/loop': song.loop = !!v; break;
+        case '/live/song/set/tempo': song.tempo = v; song.events.push(['tempo', v]); break;
+        case '/live/song/set/signature_numerator': song.sigNum = v; song.events.push(['sigNum', v]); break;
+        case '/live/song/set/signature_denominator': song.sigDen = v; song.events.push(['sigDen', v]); break;
+        case '/live/song/set/metronome': song.metronome = !!v; song.events.push(['metronome', !!v]); break;
+        case '/live/song/set/back_to_arranger': song.backToArranger = !!v; break;
+        case '/live/song/re_enable_automation': song.events.push(['reEnableAutomation']); break;
+        case '/live/clip_slot/fire': {
+          // Like Live: launching a clip while stopped starts the transport.
+          const [track, slot] = args;
+          if (!song.tracks[track] || !song.tracks[track].clips[slot]) break;
+          song.playingClip = { track, slot, name: song.tracks[track].clips[slot] };
+          song.backToArranger = true;
+          song.events.push(['fire', song.playingClip.name]);
+          if (!song.playing) { song.time = song.marker; song.stopPos = null; song.playing = true; }
+          break;
+        }
+        case '/live/track/stop_all_clips':
+          song.events.push(['stopClips']);
+          if (song.playingClip && song.playingClip.track === v) song.playingClip = null;
+          break;
         case '/live/song/set/loop_start': song.loopStart = v; break;
         case '/live/song/set/loop_length': song.loopLength = v; break;
         case '/live/song/set/current_song_time':
@@ -130,7 +167,7 @@ function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 
       } else {
         song.time = next;
       }
-      if (song.time >= song.songLength) { song.playing = false; song.time = song.songLength; }
+      // Like Live, the transport keeps running past the end of the arrangement.
     }
   }, 5);
 

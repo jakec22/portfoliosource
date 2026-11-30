@@ -13,6 +13,8 @@
 // order and per-song options. Songs Live has but the document doesn't are appended.
 
 const DEFAULTS = { notes: '', skip: false, after: 'stop' }; // after: 'stop' | 'next'
+// The empty spot in the arrangement where click & pad songs play. Not a song.
+const CLICK_AREA = /^\s*click\s*(&|and|\+)?\s*pads?\s*$/i;
 const LEAD_IN = /^(count[\s-]*(in|off)?|click|pre[\s-]*roll|lead[\s-]*in|cue|metronome|intro click)$/i;
 
 // Annotates each section with { label, songId } and returns songs in arrangement order.
@@ -49,8 +51,8 @@ function parseSongs(sections) {
     const title = m ? m[1].trim() : null;
     const label = (m ? m[2] : sec.name).trim();
     sec.songId = null;
-    if (/^end$/i.test(label)) {
-      sec.label = 'End';
+    if (/^end$/i.test(label) || CLICK_AREA.test(sec.name)) {
+      sec.label = CLICK_AREA.test(sec.name) ? 'Click & Pad' : 'End';
       flush();
       cur = null;
       continue;
@@ -78,6 +80,9 @@ function parseSongs(sections) {
 //   setlists: [{ name, targetEnd: '21:30' | null, songs: [{ id, skip, after }],
 //                plan? }]                 set when imported from Planning Center
 //   pcoLinks: { [pcoSongId]: liveSongId }  song matches you made by hand, reused
+//   padSongs: { [id]: { title, bpm, sigNum, sigDen, key, length } }
+//                                          click & pad songs: not in Ableton; the
+//                                          page plays a click and a pad file instead
 // }
 // plan: { serviceTypeId, planId, title, dates,
 //         dividers: [{ title, type, length, before }]   non-song items, shown above
@@ -88,15 +93,61 @@ function parseSongs(sections) {
 
 function normalizeDoc(doc) {
   if (doc && doc.version === 2 && Array.isArray(doc.setlists) && doc.setlists.length) {
-    const out = { version: 2, active: doc.active, notes: { ...(doc.notes || {}) }, pcoLinks: { ...(doc.pcoLinks || {}) }, setlists: doc.setlists.map(cleanSetlist) };
+    const out = { version: 2, active: doc.active, notes: { ...(doc.notes || {}) }, pcoLinks: { ...(doc.pcoLinks || {}) }, padSongs: cleanPadSongs(doc.padSongs), setlists: doc.setlists.map(cleanSetlist) };
     if (!out.setlists.some((x) => x.name === out.active)) out.active = out.setlists[0].name;
     return out;
   }
   const v1 = (doc && Array.isArray(doc.songs) && doc.songs) || [];
   const notes = {};
   for (const e of v1) if (e.notes) notes[e.id] = e.notes;
-  return { version: 2, active: 'Main', notes, pcoLinks: {}, setlists: [cleanSetlist({ name: 'Main', songs: v1 })] };
+  return { version: 2, active: 'Main', notes, pcoLinks: {}, padSongs: {}, setlists: [cleanSetlist({ name: 'Main', songs: v1 })] };
 }
+
+// ---- click & pad songs -------------------------------------------------------
+
+const KEYS = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+const FLATS = { Db: 'C#', Eb: 'D#', Gb: 'F#', Ab: 'G#', Bb: 'A#', Cb: 'B', Fb: 'E' };
+const DENOMS = [2, 4, 8, 16];
+
+// "Bb", "F#m", "c#", "G - A" (a modulation) → "A#", "F#", "C#", "G". '' if none.
+function keyRoot(k) {
+  const m = String(k || '').trim().match(/^([A-Ga-g])\s*(#|♯|b|♭|sharp|flat)?/);
+  if (!m) return '';
+  const acc = !m[2] ? '' : /#|♯|sharp/.test(m[2]) ? '#' : 'b';
+  const name = m[1].toUpperCase() + acc;
+  return FLATS[name] || (KEYS.includes(name) ? name : name === 'E#' ? 'F' : name === 'B#' ? 'C' : '');
+}
+
+const PAD_DEFAULTS = { title: 'New song', bpm: 120, sigNum: 4, sigDen: 4, key: 'C', length: 0 };
+
+function cleanPad(p) {
+  p = p || {};
+  const num = (v, lo, hi, d) => (Number.isFinite(Number(v)) && v !== '' && v !== null ? Math.min(hi, Math.max(lo, Number(v))) : d);
+  return {
+    title: String(p.title || PAD_DEFAULTS.title).trim().slice(0, 80) || PAD_DEFAULTS.title,
+    bpm: Math.round(num(p.bpm, 20, 300, 120) * 10) / 10,
+    sigNum: Math.round(num(p.sigNum, 1, 16, 4)),
+    sigDen: DENOMS.includes(Number(p.sigDen)) ? Number(p.sigDen) : 4,
+    key: keyRoot(p.key) || '',
+    length: Math.round(num(p.length, 0, 3600, 0)),
+  };
+}
+
+function cleanPadSongs(x) {
+  const out = {};
+  for (const [id, p] of Object.entries(x || {})) if (/^pad:/.test(id)) out[id] = cleanPad(p);
+  return out;
+}
+
+// Ids can't clash with Live songs: a Live title never contains a colon.
+const newPadId = (taken) => {
+  let id;
+  do id = 'pad:' + Math.random().toString(36).slice(2, 8); while (taken && taken[id]);
+  return id;
+};
+
+// Shapes a catalog entry like a Live song so the setlist can hold either.
+const padAsSong = (id, p) => ({ id, kind: 'pad', title: p.title, bpm: p.bpm, sigNum: p.sigNum, sigDen: p.sigDen, padKey: p.key, length: p.length, start: null, end: null, sections: [] });
 
 const str = (v, max = 200) => (v === null || v === undefined ? '' : String(v)).slice(0, max);
 
@@ -122,11 +173,15 @@ function cleanSetlist(x) {
 
 const activeSetlist = (doc) => doc.setlists.find((x) => x.name === doc.active) || doc.setlists[0];
 
-// Songs from Live, in the active setlist's order, with their options and notes.
+// Songs from Live plus click & pad songs, in the active setlist's order, with
+// their options and notes. Live songs missing from the setlist are appended;
+// click & pad songs missing from it are appended skipped (they were made for
+// another setlist).
 function orderSongs(songs, doc) {
   doc = normalizeDoc(doc);
   const list = activeSetlist(doc);
-  const byId = new Map(songs.map((s) => [s.id, s]));
+  const pads = Object.entries(doc.padSongs).map(([id, p]) => padAsSong(id, p));
+  const byId = new Map([...songs, ...pads].map((s) => [s.id, s]));
   const used = new Set();
   const out = [];
   const info = (list.plan && list.plan.info) || {};
@@ -138,6 +193,9 @@ function orderSongs(songs, doc) {
     out.push(withNotes(s, { skip: e.skip, after: e.after }));
   }
   for (const s of songs) if (!used.has(s.id)) out.push(withNotes(s, {}));
+  for (const s of pads) if (!used.has(s.id)) out.push(withNotes(s, { skip: true }));
+  // A click & pad song's key comes from the song itself unless the plan set one.
+  for (const s of out) if (s.kind === 'pad' && !s.key) s.key = s.padKey;
   return out;
 }
 
@@ -210,4 +268,4 @@ function setlistFromPlan(name, plan, items, picks, liveSongs) {
   return cleanSetlist({ name, songs, plan: { serviceTypeId: plan.serviceTypeId, planId: plan.id, title: plan.title, dates: plan.dates, dividers, missing, info } });
 }
 
-module.exports = { parseSongs, orderSongs, editSetlist, normalizeDoc, activeSetlist, normTitle, suggestMatches, setlistFromPlan };
+module.exports = { parseSongs, orderSongs, editSetlist, normalizeDoc, activeSetlist, normTitle, suggestMatches, setlistFromPlan, KEYS, keyRoot, cleanPad, newPadId, PAD_DEFAULTS, CLICK_AREA };

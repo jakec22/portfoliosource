@@ -213,6 +213,16 @@
   .pco .msg.err { color: #ffb3b3; }
   .pco code { background: var(--raise); padding: 1px 6px; border-radius: 5px; color: var(--text); }
 
+  /* Click & pad songs */
+  .padtag { font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 6px; background: rgba(77, 163, 255, 0.16); color: var(--loop); white-space: nowrap; flex: none; }
+  .padfields { display: grid; grid-template-columns: minmax(0, 2fr) repeat(4, minmax(0, 1fr)); gap: 8px; }
+  .padfields label { display: grid; gap: 2px; font-size: 12px; color: var(--dim); }
+  .padfields input, .padfields select { width: 100%; font-size: 16px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px; height: 40px; }
+  .ed button.danger { color: var(--stop); }
+  .ed button.danger.armed { background: var(--stop); color: #200405; }
+  .addpad { color: var(--loop); font-weight: 650; font-size: 15px; padding: 6px 0; }
+  @media (max-width: 700px) { .padfields { grid-template-columns: 1fr 1fr; } .padfields .ti { grid-column: 1 / -1; } }
+
   @media (max-width: 420px) { .now-clock { display: none; } }
   @media (max-width: 560px) {
     .hide-sm { display: none; }
@@ -248,6 +258,7 @@
     <section class="view setlist" aria-label="Setlist">
       <div class="sethead">
         <div><button class="setpick" id="setPick" aria-haspopup="dialog"><span id="setName">Main</span><svg viewBox="0 0 24 24"><path d="M7.4 8.6 12 13.2l4.6-4.6L18 10l-6 6-6-6z"/></svg></button><div id="setSummary"></div></div>
+        <button class="addpad" id="addPadBtn" hidden>+ Click &amp; pad song</button>
         <button id="doneBtn" hidden>Done</button>
       </div>
       <ol id="songs"></ol>
@@ -326,6 +337,7 @@
     <button class="opt" role="switch" data-opt="beats"><span>Beat flash<small>Dots that light up on every beat</small></span><svg class="ck" viewBox="0 0 24 24"><path d="m9 16.2-4.2-4.2-1.4 1.4L9 19 21 7l-1.4-1.4z"/></svg></button>
     <button class="opt" role="switch" data-opt="lock"><span>Lock<small>Tapping songs and sections does nothing</small></span><svg class="ck" viewBox="0 0 24 24"><path d="m9 16.2-4.2-4.2-1.4 1.4L9 19 21 7l-1.4-1.4z"/></svg></button>
     <hr>
+    <div class="opt" id="padRig" role="note"></div>
     <button class="opt" id="editOpt"><span>Edit setlist<small>Order, skip, notes, what happens at the end</small></span></button>
     <!-- demo-slot -->
   </div>
@@ -365,6 +377,14 @@
   const send = (cmd) => transport.send(cmd)
     .then((r) => { if (r && !r.ok) problem(r.error); })
     .catch(() => problem('Can’t reach the bridge. Is npm start still running?'));
+
+  // ---- click & pad song helpers ----
+  const PAD_KEYS = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+  const isPad = (x) => !!x && x.kind === 'pad';
+  // Length in seconds: Live songs from their locators, click & pad songs as set.
+  const dur = (x) => (isPad(x) ? x.length || 0 : sec2(x.end - x.start));
+  const padElapsed = (s) => (s.pad && s.pad.playing && s.pad.startBeat !== null ? Math.max(0, sec2(s.time - s.pad.startBeat)) : 0);
+  const songProgress = (s, x) => (isPad(x) ? (x.length ? padElapsed(s) / x.length : 0) : (s.time - x.start) / (x.end - x.start));
 
   // ---- formatting ----
   const sec2 = (b) => (st ? (b * 60) / st.tempo : 0);
@@ -417,6 +437,7 @@
   function setEditing(on) {
     editing = on;
     $('doneBtn').hidden = !on;
+    $('addPadBtn').hidden = !on;
     listKey = '';
     if (on) { prefs.view = 'setlist'; savePrefs(); }
     if (st) render(st);
@@ -430,6 +451,13 @@
     if (el('[data-jump]')) { prefs.jump = el('[data-jump]').dataset.jump; return savePrefs(); }
     if (el('[data-opt]')) { const k = el('[data-opt]').dataset.opt; prefs[k] = !prefs[k]; listKey = ''; savePrefs(); return st && render(st); }
     if (el('#editOpt')) { setMenu(false); return setEditing(true); }
+    if (el('#addPadBtn')) return send({ type: 'addPadSong', title: 'New song', after: st && st.songs[st.currentSong] ? st.songs[st.currentSong].id : undefined });
+    if (el('[data-padel]')) {
+      const b = el('[data-padel]');
+      if (!b.classList.contains('armed')) { b.classList.add('armed'); b.textContent = 'Tap again'; setTimeout(() => { b.classList.remove('armed'); b.textContent = 'Delete'; }, 3000); return; }
+      return send({ type: 'deletePadSong', id: el('.song').dataset.id });
+    }
+
     if (el('#searchBtn')) return openPanel('search');
     if (el('#setPick')) return openPanel('sheet');
     if (el('#results li')) return chooseSong(el('#results li').dataset.id);
@@ -477,6 +505,13 @@
     const li = e.target.closest('.song');
     if (!li) return;
     const id = li.dataset.id;
+    const pf = e.target.dataset.pf;
+    if (pf) {
+      const v = e.target.value;
+      if (pf === 'sig') { const [sigNum, sigDen] = v.split('/').map(Number); return send({ type: 'updatePadSong', id, sigNum, sigDen }); }
+      if (pf === 'length') { const m = v.trim().match(/^(\d+)(?::(\d{1,2}))?$/); return send({ type: 'updatePadSong', id, length: m ? (m[2] === undefined ? Number(m[1]) * 60 : Number(m[1]) * 60 + Number(m[2])) : 0 }); }
+      return send({ type: 'updatePadSong', id, [pf]: v });
+    }
     if (e.target.matches('select')) send({ type: 'updateSong', id, after: e.target.value });
     if (e.target.matches('input')) send({ type: 'updateSong', id, skip: e.target.checked });
     if (e.target.matches('textarea')) send({ type: 'updateSong', id, notes: e.target.value });
@@ -562,9 +597,17 @@
     $('playBtn').setAttribute('aria-label', s.playing ? 'Stop' : 'Play');
     $('playIcon').innerHTML = s.playing ? '<path d="M6 6h12v12H6z"/>' : '<path d="M7 4.5v15L20 12z"/>';
     $('loopBtn').classList.toggle('on', s.loop.on);
+    // What the Live set offers for click & pad songs.
+    const r = s.padRig || {};
+    const hasArea = r.clickArea !== null && r.clickArea !== undefined;
+    const hasTrack = r.track !== null && r.track !== undefined;
+    $('padRig').innerHTML = `<span>Click &amp; pad in Live<small>${hasArea ? '✓ Click &amp; Pad locator' : '✗ No “Click &amp; Pad” locator: add one after your last song'} · ${hasTrack ? `✓ Pads track (${r.keys.length ? r.keys.join(' ') : 'no key clips yet'})` : '✗ No track named “Pads”'}</small></span>`;
+    $('loopBtn').disabled = isPad(song);
     $('loopBtn').setAttribute('aria-pressed', String(s.loop.on));
-    $('chip').hidden = !q;
-    if (q) {
+    const qPad = s.queued && s.queued.pad && s.songs.find((x) => x.id === s.queued.pad);
+    $('chip').hidden = !q && !qPad;
+    if (qPad) $('chipText').textContent = qPad.title;
+    if (q && !qPad) {
       const qs = s.songs.find((x) => x.id === q.songId);
       $('chipText').textContent = qs && (!song || qs.id !== song.id) ? qs.title : q.label;
     }
@@ -582,20 +625,26 @@
   function renderPerformance(s, song, inSong, cur, inLoop) {
     const playable = s.songs.filter((x) => !x.skip);
     const n = song ? playable.indexOf(song) : -1;
-    $('songPos').textContent = song ? `${n >= 0 ? `${n + 1} of ${playable.length}` : 'Skipped'}${inSong ? '' : ' · up next'}${song.key ? ` · Key ${song.key}` : ''}` : '';
+    $('songPos').textContent = song ? `${n >= 0 ? `${n + 1} of ${playable.length}` : 'Skipped'}${inSong ? '' : ' · up next'}${isPad(song) ? ` · ${song.bpm} BPM · ${song.sigNum}/${song.sigDen}` : ''}${song.key ? ` · Key ${song.key}` : ''}` : '';
     $('songTitle').textContent = song ? song.title : s.sections.length ? '—' : 'No songs found';
-    $('secName').textContent = inSong && cur ? cur.label : '';
+    $('secName').textContent = isPad(song) && inSong ? (s.pad && s.pad.playing ? 'Click & pad' : 'Click & pad · ready') : inSong && cur ? cur.label : '';
     $('secName').classList.toggle('loop', inLoop);
     const allNotes = song ? [song.notes, song.planNotes].filter(Boolean).join('\n') : '';
     $('notes').hidden = !allNotes;
     $('notes').textContent = allNotes;
-    $('elapsed').textContent = song && inSong ? clock(sec2(s.time - song.start)) : '0:00';
-    $('remain').textContent = song ? `−${clock(sec2(song.end - (inSong ? s.time : song.start)))}` : '0:00';
+    if (isPad(song)) {
+      const el = inSong ? padElapsed(s) : 0;
+      $('elapsed').textContent = clock(el);
+      $('remain').textContent = song.length ? (el > song.length ? `+${clock(el - song.length)}` : `−${clock(song.length - el)}`) : clock(el);
+    } else {
+      $('elapsed').textContent = song && inSong ? clock(sec2(s.time - song.start)) : '0:00';
+      $('remain').textContent = song ? `−${clock(sec2(song.end - (inSong ? s.time : song.start)))}` : '0:00';
+    }
 
-    const key = song ? song.id + song.sections.join() : '';
+    const key = song ? song.id + song.sections.join() + (isPad(song) ? 'pad' : '') : '';
     if (key !== barKey) {
       barKey = key;
-      $('bar').innerHTML = song ? song.sections.map((i) => { const x = s.sections[i]; return `<button class="seg" data-sec="${i}" style="flex-grow:${x.end - x.start}"><div class="fill"></div><span>${esc(x.label)}</span></button>`; }).join('') : '';
+      $('bar').innerHTML = isPad(song) ? '<div class="seg current"><div class="fill"></div><span>Click &amp; pad</span></div>' : song ? song.sections.map((i) => { const x = s.sections[i]; return `<button class="seg" data-sec="${i}" style="flex-grow:${x.end - x.start}"><div class="fill"></div><span>${esc(x.label)}</span></button>`; }).join('') : '';
     }
     document.querySelectorAll('#bar .seg').forEach((el) => {
       const i = Number(el.dataset.sec), x = s.sections[i], isCur = inSong && i === s.current;
@@ -605,9 +654,18 @@
       el.classList.toggle('queued', !!s.queued && s.queued.index === i);
       el.firstChild.style.width = isCur ? `${Math.min(100, ((s.time - x.start) / (x.end - x.start)) * 100)}%` : '';
     });
-    const a = inLoop ? s.loop.start : cur ? cur.start : 0, b = inLoop ? loopEnd(s) : cur ? cur.end : 1;
-    $('secbar').classList.toggle('loop', inLoop);
-    $('secbar').firstChild.style.width = inSong ? `${Math.min(100, ((s.time - a) / (b - a)) * 100)}%` : '0';
+    if (isPad(song)) {
+      // Song bar: through the song's length. Thin bar: through the current bar of the click.
+      const fill = $('bar').querySelector('.fill');
+      if (fill) fill.style.width = `${Math.min(100, songProgress(s, song) * 100)}%`;
+      const barSec = (60 / song.bpm) * song.sigNum;
+      $('secbar').classList.remove('loop');
+      $('secbar').firstChild.style.width = inSong && s.pad && s.pad.playing ? `${((padElapsed(s) % barSec) / barSec) * 100}%` : '0';
+    } else {
+      const a = inLoop ? s.loop.start : cur ? cur.start : 0, b = inLoop ? loopEnd(s) : cur ? cur.end : 1;
+      $('secbar').classList.toggle('loop', inLoop);
+      $('secbar').firstChild.style.width = inSong ? `${Math.min(100, ((s.time - a) / (b - a)) * 100)}%` : '0';
+    }
 
     const nx = inSong ? s.songs[s.nextSong] : null;
     $('next').innerHTML = !song ? '' : !inSong ? '<span class="l">Press play to start</span>'
@@ -618,7 +676,7 @@
   function renderSetlist(s, song, inSong) {
     const playable = s.songs.filter((x) => !x.skip);
     $('setName').textContent = s.activeSetlist || 'Setlist';
-    $('setSummary').textContent = s.songs.length ? `${playable.length} songs · ${clock(playable.reduce((a, x) => a + sec2(x.end - x.start), 0))}${s.plan ? ' · from Planning Center' : ''}` : '';
+    $('setSummary').textContent = s.songs.length ? `${playable.length} songs · ${clock(playable.reduce((a, x) => a + dur(x), 0))}${s.plan ? ' · from Planning Center' : ''}` : '';
     const isOpen = (x, i) => !editing && (opened.has(x.id) || (prefs.expand && i === s.currentSong));
     const key = JSON.stringify([editing, prefs.expand, [...opened], s.currentSong, Math.round(s.tempo), s.plan, s.songs.map((x) => [x.id, x.notes, x.skip, x.after, x.sections, x.key])]);
     // Planning Center items that aren't songs (and plan songs missing from Live),
@@ -634,12 +692,21 @@
         ? `<div class="empty">No songs yet. In Live's Arrangement View, name a locator in each song <b>Song Title: Intro</b> (a count-in before it can be called just <b>Count In</b>), and add one named <b>END</b> where each song stops.</div>`
         : s.songs.map((x, i) => {
           const num = x.skip ? '–' : ++n;
-          const head = `<div class="row"><div class="fill"></div><span class="num">${num}</span><span class="t">${esc(x.title)}${x.key ? `<span class="keytag">${esc(x.key)}</span>` : ''}</span><span class="d">${clock(sec2(x.end - x.start))}</span>${editing ? `<button class="grip" aria-label="Drag to reorder"><svg viewBox="0 0 24 24"><path d="M9 5a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3Zm6 0a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3ZM9 10.5a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3Zm6 0a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3ZM9 16a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3Zm6 0a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3Z"/></svg></button>` : `<button class="chev" aria-label="Show sections"><svg viewBox="0 0 24 24"><path d="m9 6-1.4 1.4 4.6 4.6-4.6 4.6L9 18l6-6z"/></svg></button>`}</div>`;
+          const head = `<div class="row"><div class="fill"></div><span class="num">${num}</span><span class="t">${esc(x.title)}${x.key ? `<span class="keytag">${esc(x.key)}</span>` : ''}</span>${isPad(x) ? '<span class="padtag">Click &amp; pad</span>' : ''}<span class="d">${dur(x) ? clock(dur(x)) : '—'}</span>${editing ? `<button class="grip" aria-label="Drag to reorder"><svg viewBox="0 0 24 24"><path d="M9 5a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3Zm6 0a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3ZM9 10.5a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3Zm6 0a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3ZM9 16a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3Zm6 0a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3Z"/></svg></button>` : isPad(x) ? '<span class="chev"></span>' : `<button class="chev" aria-label="Show sections"><svg viewBox="0 0 24 24"><path d="m9 6-1.4 1.4 4.6 4.6-4.6 4.6L9 18l6-6z"/></svg></button>`}</div>`;
           if (editing) {
-            return `<li class="song${x.skip ? ' skip' : ''}" data-id="${esc(x.id)}">${head}<div class="ed"><div class="r">
+            const sigs = ['2/4', '3/4', '4/4', '5/4', '6/4', '6/8', '7/8', '9/8', '12/8'];
+            const sig = `${x.sigNum}/${x.sigDen}`;
+            const padEd = isPad(x) ? `<div class="padfields">
+              <label class="ti">Title<input data-pf="title" value="${esc(x.title)}" maxlength="80"></label>
+              <label>BPM<input data-pf="bpm" type="number" inputmode="decimal" min="20" max="300" step="0.1" value="${x.bpm}"></label>
+              <label>Time<select data-pf="sig">${(sigs.includes(sig) ? sigs : [sig, ...sigs]).map((v) => `<option${v === sig ? ' selected' : ''}>${v}</option>`).join('')}</select></label>
+              <label>Pad key<select data-pf="key">${['', ...PAD_KEYS].map((k) => `<option value="${k}"${k === x.padKey ? ' selected' : ''}>${k || 'No pad'}</option>`).join('')}</select></label>
+              <label>Length<input data-pf="length" placeholder="m:ss" value="${x.length ? clock(x.length) : ''}"></label>
+            </div>` : '';
+            return `<li class="song${x.skip ? ' skip' : ''}" data-id="${esc(x.id)}">${head}<div class="ed">${padEd}<div class="r">
               <button data-ed="up" ${i ? '' : 'disabled'} aria-label="Move up">↑</button><button data-ed="down" ${i < s.songs.length - 1 ? '' : 'disabled'} aria-label="Move down">↓</button>
               <select aria-label="At the end"><option value="stop"${x.after === 'stop' ? ' selected' : ''}>Stop at the end</option><option value="next"${x.after === 'next' ? ' selected' : ''}>Play into next song</option></select>
-              <label><input type="checkbox"${x.skip ? ' checked' : ''}> Skip</label></div>
+              <label><input type="checkbox"${x.skip ? ' checked' : ''}> Skip</label>${isPad(x) ? '<button class="danger" data-padel>Delete</button>' : ''}</div>
               <textarea placeholder="Notes for the stage" aria-label="Notes">${esc(x.notes)}</textarea></div></li>`;
           }
           const secs = isOpen(x, i) ? `<ul class="secs">${x.sections.map((j) => `<li class="row" data-sec="${j}"><div class="fill"></div><span class="t">${esc(s.sections[j].label)}</span><span class="lp"></span><span class="d">${clock(sec2(s.sections[j].end - s.sections[j].start))}</span></li>`).join('')}</ul>` : '';
@@ -654,8 +721,8 @@
       if (!x) return;
       const isCur = i === s.currentSong;
       li.classList.toggle('current', isCur);
-      li.classList.toggle('queued', !!qSec && qSec.songId === x.id && x.sections[0] === s.queued.index && !isCur);
-      li.querySelector('.row .fill').style.width = isCur ? `${Math.min(100, ((s.time - x.start) / (x.end - x.start)) * 100)}%` : '0';
+      li.classList.toggle('queued', !isCur && ((!!qSec && qSec.songId === x.id && x.sections[0] === s.queued.index) || (!!s.queued && s.queued.pad === x.id)));
+      li.querySelector('.row .fill').style.width = isCur ? `${Math.min(100, songProgress(s, x) * 100)}%` : '0';
       li.querySelectorAll('.secs .row').forEach((r) => {
         const j = Number(r.dataset.sec), sec = s.sections[j], c = isCur && j === s.current;
         r.classList.toggle('current', c);
@@ -673,11 +740,14 @@
   function beatLoop() {
     requestAnimationFrame(beatLoop);
     if (!st) return;
-    const on = prefs.beats && st.playing;
+    let on, n, beat;
+    on = prefs.beats && st.playing;
     const ahead = st.playing ? Math.min(0.5, (performance.now() - recvAt) / 1000) * (st.tempo / 60) : 0;
     const t = st.time + ahead;
-    const beatLen = 4 / st.sigDen, n = Math.max(1, Math.min(16, st.sigNum)), bar = n * beatLen;
-    const beat = Math.floor((((t % bar) + bar) % bar) / beatLen + 1e-6);
+    const beatLen = 4 / st.sigDen, bar = Math.max(1, Math.min(16, st.sigNum)) * beatLen;
+    n = Math.max(1, Math.min(16, st.sigNum));
+    beat = Math.floor((((t % bar) + bar) % bar) / beatLen + 1e-6);
+
     const key = `${prefs.beats}|${on}|${n}|${beat}`;
     if (key === lastBeatKey) return;
     lastBeatKey = key;
@@ -695,10 +765,10 @@
   function setTimeLeft(s) {
     // Rest of the current song plus every song still to come in setlist order.
     const cur = s.songs[s.currentSong];
-    let beats = cur ? cur.end - Math.max(s.time, cur.start) : 0;
+    let left = !cur ? 0 : isPad(cur) ? Math.max(0, cur.length - padElapsed(s)) : sec2(cur.end - Math.max(s.time, cur.start));
     const from = cur ? s.currentSong + 1 : Math.max(0, s.nextSong);
-    for (let i = from; i < s.songs.length; i++) if (!s.songs[i].skip && i >= 0) beats += s.songs[i].end - s.songs[i].start;
-    return sec2(beats);
+    for (let i = from; i < s.songs.length; i++) if (!s.songs[i].skip && i >= 0) left += dur(s.songs[i]);
+    return left;
   }
   function renderClock() {
     const now = new Date(Date.now() + clockOffset);
@@ -740,7 +810,7 @@
     $('results').innerHTML = hits.length ? hits.map(({ x, num }, i) => {
       const k = st.songs.indexOf(x);
       const tag = k === st.currentSong ? '<span class="tag cur">Now</span>' : k === st.nextSong ? '<span class="tag">Next</span>' : x.skip ? '<span class="tag">Skipped</span>' : '';
-      return `<li role="option" data-id="${esc(x.id)}" aria-selected="${i === searchSel}"><span class="num">${num}</span><span class="t">${esc(x.title)}</span>${tag}<span class="tag">${clock(sec2(x.end - x.start))}</span></li>`;
+      return `<li role="option" data-id="${esc(x.id)}" aria-selected="${i === searchSel}"><span class="num">${num}</span><span class="t">${esc(x.title)}</span>${tag}<span class="tag">${dur(x) ? clock(dur(x)) : ''}</span></li>`;
     }).join('') : '<div class="none">No song matches</div>';
     const sel = $('results').querySelector('[aria-selected=true]');
     if (sel) sel.scrollIntoView({ block: 'nearest' });
@@ -796,7 +866,7 @@
         $('pcoTitle').textContent = 'Check the song matches';
         const r = await pcoCall('GET', 'plan', { st: pcoState.st, plan: pcoState.plan });
         pcoState.review = r;
-        const opts = (sel) => `<option value="">Not in my Live set</option>` + r.liveSongs.map((x) => `<option value="${esc(x.id)}"${x.id === sel ? ' selected' : ''}>${esc(x.title)}</option>`).join('');
+        const opts = (sel) => `<option value="">Not in my Live set</option><option value="new-pad">New click &amp; pad song</option>` + r.liveSongs.map((x) => `<option value="${esc(x.id)}"${x.id === sel ? ' selected' : ''}>${esc(x.title)}${x.kind === 'pad' ? ' (click & pad)' : ''}</option>`).join('');
         const how = { linked: 'Linked before', title: 'Matched by title', none: 'No match found. Pick the Live song, or leave it out' };
         $('pcoBody').innerHTML = `<div class="msg" style="padding:10px 12px">${esc(r.plan.dates)}${r.plan.title ? ` · ${esc(r.plan.title)}` : ''}</div>` + r.items.map((it) => {
           if (it.type !== 'song') return `<div class="it nonsong">${it.type === 'header' ? `<b>${esc(it.title)}</b>` : esc(it.title)}</div>`;
