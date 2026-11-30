@@ -747,8 +747,15 @@ class LiveBridge extends EventEmitter {
         if (!song) throw new Error('No song to restart');
         s.queued = null;
         if (s.loop.on) this._setLoop(false);
-        this.jumpInFlightUntil = Date.now() + 300;
         this.endHandled = null;
+        if (!s.playing) {
+          // Stopped: Live starts from its insert marker, which only a locator
+          // jump moves (setting the song time doesn't). Not quantized when stopped.
+          this._jump([s.sections[song.sections[0]].cue]);
+          this._action(`Restart ${song.title}`);
+          break;
+        }
+        this.jumpInFlightUntil = Date.now() + 300;
         this.send('/live/song/set/current_song_time', [osc.f(song.start)]);
         this._action(`Restart ${song.title}`);
         // Check that Live really moved. If it ignored the move, fall back to a

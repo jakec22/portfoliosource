@@ -182,3 +182,19 @@ test('restart falls back to a locator jump if Live ignores the playhead move', a
   assert.match(problems[0], /didn't move the playhead/);
   assert.ok(s.error, 'problem is shown in the page');
 });
+
+test('restart while stopped moves Live with a locator jump', async (t) => {
+  const live = await createFakeLive({ port: 12800, replyPort: 12801, tempo: 480, ignoreSetTime: true });
+  const bridge = new LiveBridge({ port: 12800, listenPort: 12801 });
+  await bridge.start();
+  t.after(() => { bridge.stop(); live.close(); });
+  const s = bridge.state;
+  await until(() => s.connected && s.songs.length === 3);
+  live.song.time = 130; // stopped in the middle of Low Orbit
+  await until(() => s.current >= 0 && s.songs[s.currentSong].title === 'Low Orbit');
+  bridge.command({ type: 'restartNow' });
+  await until(() => live.song.time === 104);
+  assert.deepStrictEqual(live.song.jumps, [{ to: 104, at: 104 }]);
+  assert.strictEqual(live.song.playing, false, 'stays stopped');
+  assert.strictEqual(s.error, null, 'no false alarm');
+});
