@@ -118,6 +118,12 @@ The tests run the real bridge against the simulator over UDP. They check that qu
 
 `index` is the section's position in `state.sections`, which is sorted by time.
 
+## Troubleshooting
+
+- **After `git pull`, always restart the server** (Ctrl+C, then `npm start`). The page picks up changes straight away, but the server keeps running its old code until restarted. When the two don't match, the page shows a red line saying so.
+- Problems talking to Live appear in the red line above the transport bar, and every button press is logged in the Terminal window running `npm start`.
+- **`npm run probe`** checks what your Live set accepts, without the page. Stop `npm start` first, because they share a port. It confirms AbletonOSC is answering, then tries moving the playhead and jumping to the first locator, and prints ✓ or ✗ for each.
+
 ## Limits to know before a show
 
 - It works with Arrangement View only. Session View clips aren't supported yet.

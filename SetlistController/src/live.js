@@ -57,6 +57,8 @@ class LiveBridge extends EventEmitter {
       nextSong: -1,
       queued: null, // { index, keepLoop }
       lastAction: null,
+      error: null, // { text, at } last problem talking to Live, shown in the UI
+      api: LiveBridge.API,
       warning: null,
     };
   }
@@ -314,6 +316,12 @@ class LiveBridge extends EventEmitter {
     this.state.loop.on = on;
   }
 
+  _error(text) {
+    this.state.error = { text, at: Date.now() };
+    this.emit('problem', text);
+    this._changed();
+  }
+
   _action(text) {
     this.state.lastAction = { text, at: Date.now() };
     this._changed();
@@ -382,9 +390,17 @@ class LiveBridge extends EventEmitter {
         this.jumpInFlightUntil = Date.now() + 300;
         this.endHandled = null;
         this.send('/live/song/set/current_song_time', [osc.f(song.start)]);
-        s.time = song.start;
-        this._updateCurrent();
         this._action(`Restart ${song.title}`);
+        // Check that Live really moved. If it ignored the move, fall back to a
+        // locator jump (lands on the next quantize step) and say so.
+        const sentAt = Date.now();
+        setTimeout(() => {
+          const t = this.state.time;
+          const slack = ((Date.now() - sentAt + 200) / 1000) * (this.state.tempo / 60) + 0.5;
+          if (t >= song.start - 0.01 && t < song.start + slack) return;
+          this._error(`Live didn't move the playhead to ${song.title} (still at beat ${t.toFixed(1)}). Used a locator jump instead.`);
+          this._jump([s.sections[song.sections[0]].cue]);
+        }, 400);
         break;
       }
       case 'restartSong': {
@@ -445,5 +461,8 @@ class LiveBridge extends EventEmitter {
     this._changed();
   }
 }
+
+// Bumped when the page and the bridge need each other's newer features.
+LiveBridge.API = 2;
 
 module.exports = { LiveBridge, QUANT };

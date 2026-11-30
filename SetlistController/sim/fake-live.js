@@ -17,7 +17,8 @@ const DEMO_SET = {
   songLength: 344,
 };
 
-function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 4, log = false, cues = DEMO_SET.cues, songLength = DEMO_SET.songLength } = {}) {
+// ignoreSetTime: behave like a Live that ignores direct playhead moves (for testing the fallback).
+function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 4, log = false, cues = DEMO_SET.cues, songLength = DEMO_SET.songLength, ignoreSetTime = false } = {}) {
   const song = {
     playing: false,
     time: 0,
@@ -76,7 +77,7 @@ function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 
         case '/live/song/set/loop': song.loop = !!v; break;
         case '/live/song/set/loop_start': song.loopStart = v; break;
         case '/live/song/set/loop_length': song.loopLength = v; break;
-        case '/live/song/set/current_song_time': song.time = v; song.jumps.push({ to: v, at: null }); break;
+        case '/live/song/set/current_song_time': if (!ignoreSetTime) { song.time = v; song.jumps.push({ to: v, at: null }); } break;
         case '/live/song/cue_point/jump': {
           const cue = typeof v === 'string' ? song.cues.find((c) => c[0] === v) : song.cues[v];
           if (cue) jumpTo(cue[1]);

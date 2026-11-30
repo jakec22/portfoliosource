@@ -417,6 +417,8 @@ class LiveBridge extends EventEmitter {
       nextSong: -1,
       queued: null, // { index, keepLoop }
       lastAction: null,
+      error: null, // { text, at } last problem talking to Live, shown in the UI
+      api: LiveBridge.API,
       warning: null,
     };
   }
@@ -674,6 +676,12 @@ class LiveBridge extends EventEmitter {
     this.state.loop.on = on;
   }
 
+  _error(text) {
+    this.state.error = { text, at: Date.now() };
+    this.emit('problem', text);
+    this._changed();
+  }
+
   _action(text) {
     this.state.lastAction = { text, at: Date.now() };
     this._changed();
@@ -742,9 +750,17 @@ class LiveBridge extends EventEmitter {
         this.jumpInFlightUntil = Date.now() + 300;
         this.endHandled = null;
         this.send('/live/song/set/current_song_time', [osc.f(song.start)]);
-        s.time = song.start;
-        this._updateCurrent();
         this._action(`Restart ${song.title}`);
+        // Check that Live really moved. If it ignored the move, fall back to a
+        // locator jump (lands on the next quantize step) and say so.
+        const sentAt = Date.now();
+        setTimeout(() => {
+          const t = this.state.time;
+          const slack = ((Date.now() - sentAt + 200) / 1000) * (this.state.tempo / 60) + 0.5;
+          if (t >= song.start - 0.01 && t < song.start + slack) return;
+          this._error(`Live didn't move the playhead to ${song.title} (still at beat ${t.toFixed(1)}). Used a locator jump instead.`);
+          this._jump([s.sections[song.sections[0]].cue]);
+        }, 400);
         break;
       }
       case 'restartSong': {
@@ -806,6 +822,9 @@ class LiveBridge extends EventEmitter {
   }
 }
 
+// Bumped when the page and the bridge need each other's newer features.
+LiveBridge.API = 2;
+
 module.exports = { LiveBridge, QUANT };
 
 });
@@ -830,7 +849,8 @@ const DEMO_SET = {
   songLength: 344,
 };
 
-function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 4, log = false, cues = DEMO_SET.cues, songLength = DEMO_SET.songLength } = {}) {
+// ignoreSetTime: behave like a Live that ignores direct playhead moves (for testing the fallback).
+function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 4, log = false, cues = DEMO_SET.cues, songLength = DEMO_SET.songLength, ignoreSetTime = false } = {}) {
   const song = {
     playing: false,
     time: 0,
@@ -889,7 +909,7 @@ function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 
         case '/live/song/set/loop': song.loop = !!v; break;
         case '/live/song/set/loop_start': song.loopStart = v; break;
         case '/live/song/set/loop_length': song.loopLength = v; break;
-        case '/live/song/set/current_song_time': song.time = v; song.jumps.push({ to: v, at: null }); break;
+        case '/live/song/set/current_song_time': if (!ignoreSetTime) { song.time = v; song.jumps.push({ to: v, at: null }); } break;
         case '/live/song/cue_point/jump': {
           const cue = typeof v === 'string' ? song.cues.find((c) => c[0] === v) : song.cues[v];
           if (cue) jumpTo(cue[1]);
@@ -994,7 +1014,14 @@ ready.then(() => {
   const opened = new Set(); // songs expanded by hand
   let st = null, editing = false, listKey = '', barKey = '';
 
-  const send = (cmd) => transport.send(cmd).then((r) => { if (r && !r.ok) console.warn(r.error); }).catch(() => {});
+  // The bridge version this page expects. When the page is newer than the
+  // running server (git pull without restarting npm start), say so.
+  const API = 2;
+  let lastProblem = null; // { text, at }
+  const problem = (text) => { lastProblem = { text, at: Date.now() }; if (st) render(st); };
+  const send = (cmd) => transport.send(cmd)
+    .then((r) => { if (r && !r.ok) problem(r.error); })
+    .catch(() => problem('Can’t reach the bridge. Is npm start still running?'));
 
   // ---- formatting ----
   const sec2 = (b) => (st ? (b * 60) / st.tempo : 0);
@@ -1160,8 +1187,12 @@ ready.then(() => {
       const qs = s.songs.find((x) => x.id === q.songId);
       $('chipText').textContent = qs && (!song || qs.id !== song.id) ? qs.title : q.label;
     }
-    $('warn').hidden = !s.warning;
-    $('warn').textContent = s.warning || '';
+    // Most important message first: out-of-date server, a recent error, then the quantize warning.
+    const recent = [lastProblem, s.error].filter((x) => x && Date.now() - x.at < 8000).sort((a, b) => b.at - a.at)[0];
+    const msg = s.api !== API ? 'The server is running an older version than this page. In Terminal, press Ctrl+C, then run npm start again.'
+      : recent ? recent.text : s.warning;
+    $('warn').hidden = !msg;
+    $('warn').textContent = msg || '';
 
     renderPerformance(s, song, inSong, cur, inLoop);
     renderSetlist(s, song, inSong);

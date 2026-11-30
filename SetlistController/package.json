@@ -8,6 +8,7 @@
     "start": "node src/server.js",
     "sim": "node sim/fake-live.js",
     "demo": "node scripts/build-demo.js",
+    "probe": "node scripts/probe.js",
     "test": "node --test test/*.test.js"
   },
   "engines": {

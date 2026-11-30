@@ -163,3 +163,22 @@ test('restart button puts the playhead on the song start immediately', async (t)
   assert.strictEqual(live.song.loop, false, 'loop released');
   assert.strictEqual(s.queued, null);
 });
+
+test('restart falls back to a locator jump if Live ignores the playhead move', async (t) => {
+  const live = await createFakeLive({ port: 12700, replyPort: 12701, tempo: 480, ignoreSetTime: true });
+  const bridge = new LiveBridge({ port: 12700, listenPort: 12701 });
+  const problems = [];
+  bridge.on('problem', (p) => problems.push(p));
+  await bridge.start();
+  t.after(() => { bridge.stop(); live.close(); });
+  const s = bridge.state;
+  await until(() => s.connected && s.songs.length === 3);
+  bridge.command({ type: 'continue' });
+  await until(() => s.time > 20 && s.time < 30); // Glass Harbor: Verse
+  bridge.command({ type: 'restartNow' });
+  await until(() => live.song.jumps.length === 1);
+  assert.strictEqual(live.song.jumps[0].to, 0);
+  assert.strictEqual(live.song.jumps[0].at % 4, 0, 'lands on a bar line');
+  assert.match(problems[0], /didn't move the playhead/);
+  assert.ok(s.error, 'problem is shown in the page');
+});

@@ -239,7 +239,14 @@
   const opened = new Set(); // songs expanded by hand
   let st = null, editing = false, listKey = '', barKey = '';
 
-  const send = (cmd) => transport.send(cmd).then((r) => { if (r && !r.ok) console.warn(r.error); }).catch(() => {});
+  // The bridge version this page expects. When the page is newer than the
+  // running server (git pull without restarting npm start), say so.
+  const API = 2;
+  let lastProblem = null; // { text, at }
+  const problem = (text) => { lastProblem = { text, at: Date.now() }; if (st) render(st); };
+  const send = (cmd) => transport.send(cmd)
+    .then((r) => { if (r && !r.ok) problem(r.error); })
+    .catch(() => problem('Can’t reach the bridge. Is npm start still running?'));
 
   // ---- formatting ----
   const sec2 = (b) => (st ? (b * 60) / st.tempo : 0);
@@ -405,8 +412,12 @@
       const qs = s.songs.find((x) => x.id === q.songId);
       $('chipText').textContent = qs && (!song || qs.id !== song.id) ? qs.title : q.label;
     }
-    $('warn').hidden = !s.warning;
-    $('warn').textContent = s.warning || '';
+    // Most important message first: out-of-date server, a recent error, then the quantize warning.
+    const recent = [lastProblem, s.error].filter((x) => x && Date.now() - x.at < 8000).sort((a, b) => b.at - a.at)[0];
+    const msg = s.api !== API ? 'The server is running an older version than this page. In Terminal, press Ctrl+C, then run npm start again.'
+      : recent ? recent.text : s.warning;
+    $('warn').hidden = !msg;
+    $('warn').textContent = msg || '';
 
     renderPerformance(s, song, inSong, cur, inLoop);
     renderSetlist(s, song, inSong);

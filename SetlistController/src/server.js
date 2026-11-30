@@ -48,6 +48,7 @@ bridge.on('state', () => {
   }, 40);
 });
 bridge.on('error', (err) => console.error('OSC error:', err.message));
+bridge.on('problem', (text) => console.error(`Problem: ${text}`));
 
 const server = http.createServer((req, res) => {
   if (req.method === 'GET' && (req.url === '/' || req.url === '/index.html')) {
@@ -66,10 +67,13 @@ const server = http.createServer((req, res) => {
     req.on('data', (c) => { body += c; if (body.length > 1e4) req.destroy(); });
     req.on('end', () => {
       try {
-        bridge.command(JSON.parse(body));
+        const cmd = JSON.parse(body);
+        console.log(`→ ${cmd.type}${cmd.id ? ` ${cmd.id}` : ''}${cmd.index !== undefined ? ` #${cmd.index}` : ''}`);
+        bridge.command(cmd);
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end('{"ok":true}');
       } catch (err) {
+        console.error(`  ✗ ${err.message}`);
         res.writeHead(400, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ok: false, error: err.message }));
       }
