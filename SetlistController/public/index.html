@@ -396,6 +396,8 @@
   .lsbox .note2 b { color: var(--text); font-weight: 700; }
   .linkbtn { color: var(--accent); font-family: var(--mono); font-size: 12px; text-decoration: underline; padding: 0; }
   .pcobtns button:disabled { opacity: 0.4; }
+  .buildid { padding: 10px 10px 4px; font-family: var(--mono); font-size: 11px; color: var(--faint); }
+  .buildid:empty { display: none; }
 
   /* Mixer */
   .strip { background: #0e0e0e; border-color: #222; }
@@ -528,6 +530,7 @@
     <div class="opt" id="padRig" role="note"></div>
     <button class="opt" id="editOpt"><span>Edit setlist<small>Order, skip, notes, what happens at the end</small></span></button>
     <!-- demo-slot -->
+    <div class="buildid" id="buildId"></div>
   </div>
 </div>
 <script>
@@ -816,6 +819,7 @@
     const hasClick = r.clickTrack !== null && r.clickTrack !== undefined;
     const hasCues = s.cues && s.cues.track !== null && s.cues.track !== undefined;
     $('cuesOpt').setAttribute('aria-checked', String(!!(s.cues && s.cues.on)));
+    $('buildId').textContent = s.build ? `Build ${s.build}` : '';
     $('padRig').innerHTML = `<span>Click &amp; pad in Live<small>${hasArea ? '✓ Click &amp; Pad locator' : '✗ No “Click &amp; Pad” locator: add one after your last song'}<br>${hasClick ? `✓ Click track (${r.meters && r.meters.length ? r.meters.join(' ') : 'no meter clips yet'})` : '– No “Click” track: Live’s metronome is used'}<br>${hasTrack ? `✓ Pads track (${r.keys.length ? r.keys.join(' ') : 'no key clips yet'})` : '✗ No track named “Pads”'}<br>${hasCues ? '✓ Cues track' : '– No “Cues” track: voice cues are off'}</small></span>`;
     $('loopBtn').disabled = isPad(song);
     $('loopBtn').setAttribute('aria-pressed', String(s.loop.on));

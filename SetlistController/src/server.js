@@ -69,6 +69,11 @@ try {
   if (err.code !== 'ENOENT') console.error(`Could not read cues.json: ${err.message}`);
 }
 
+// Which version is running (shown at the bottom of the gear menu).
+try {
+  bridge.state.build = require('child_process').execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: __dirname, stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
+} catch { bridge.state.build = null; }
+
 const clients = new Set();
 let pending = false;
 
@@ -99,7 +104,8 @@ const server = http.createServer((req, res) => {
     return fs.createReadStream(file).pipe(res);
   }
   if (req.method === 'GET' && (req.url === '/' || req.url === '/index.html')) {
-    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    // Never let a browser show an old copy of the page after an update.
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store, max-age=0' });
     fs.createReadStream(page).pipe(res);
   } else if (req.method === 'GET' && req.url === '/events') {
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
