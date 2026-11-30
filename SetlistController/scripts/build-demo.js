@@ -1,0 +1,157 @@
+// Builds demo/index.html: the controller page + the real bridge code + the fake
+// Live, all running in the browser. No Ableton or server needed.
+// The OSC/UDP layer is replaced by in-memory message passing; the bridge's
+// section, queue and loop logic is the exact code from src/live.js.
+// Run: npm run demo
+
+const fs = require('fs');
+const path = require('path');
+
+const root = path.join(__dirname, '..');
+const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
+const page = read('public/index.html');
+
+const pick = (re, label) => {
+  const m = page.match(re);
+  if (!m) throw new Error(`build-demo: could not find ${label} in public/index.html`);
+  return m[1];
+};
+const style = pick(/<style>([\s\S]*?)<\/style>/, '<style>');
+const main = pick(/<body>\s*([\s\S]*?)<script>/, 'page markup');
+const pageScript = pick(/<script>([\s\S]*?)<\/script>/, 'page script');
+
+const mod = (name, file) => `define(${JSON.stringify(name)}, function (module, exports, require) {\n${read(file)}\n});`;
+
+const shims = `
+// ---- tiny CommonJS loader -------------------------------------------------
+const modules = {};
+function define(name, fn) { modules[name] = { fn, module: null }; }
+function require(name) {
+  const m = modules[name];
+  if (!m) throw new Error('demo: no module ' + name);
+  if (!m.module) { m.module = { exports: {} }; m.fn(m.module, m.module.exports, require); }
+  return m.module.exports;
+}
+
+define('events', function (module) {
+  class EventEmitter {
+    constructor() { this._h = {}; }
+    on(ev, fn) { (this._h[ev] = this._h[ev] || []).push(fn); return this; }
+    emit(ev, ...a) { (this._h[ev] || []).forEach((fn) => fn(...a)); return true; }
+  }
+  module.exports = EventEmitter;
+});
+
+// OSC messages travel as plain objects instead of bytes.
+define('./osc', function (module) {
+  const unwrap = (a) => (a && typeof a === 'object' && 'f' in a ? a.f : a);
+  module.exports = {
+    f: (value) => ({ f: value }),
+    encode: (address, args = []) => ({ address, args: args.map(unwrap) }),
+    decode: (msg) => [msg],
+  };
+});
+define('../src/osc', function (module, exports, require) { module.exports = require('./osc'); });
+
+// UDP sockets become in-memory ports with a couple of ms of latency.
+define('dgram', function (module) {
+  const ports = {};
+  module.exports = {
+    createSocket() {
+      const h = {};
+      const sock = {
+        on(ev, fn) { h[ev] = fn; return sock; },
+        bind(port, cb) { sock.port = port; ports[port] = h; if (cb) setTimeout(cb, 0); },
+        send(msg, port) { setTimeout(() => { const t = ports[port]; if (t && t.message) t.message(msg, { address: '127.0.0.1', port: sock.port }); }, 2); },
+        close() { delete ports[sock.port]; },
+      };
+      return sock;
+    },
+  };
+});
+`;
+
+const boot = `
+const { LiveBridge } = require('./live');
+const { createFakeLive } = require('../sim/fake-live');
+const bridge = new LiveBridge();
+let fake;
+const ready = createFakeLive({ tempo: 120 }).then((f) => { fake = f; return bridge.start(); });
+
+window.SETLIST_TRANSPORT = {
+  send: (cmd) => ready.then(() => { try { bridge.command(cmd); return { ok: true }; } catch (e) { return { ok: false, error: e.message }; } }),
+  subscribe(onState) {
+    let queued = false;
+    bridge.on('state', () => {
+      if (queued) return;
+      queued = true;
+      requestAnimationFrame(() => { queued = false; onState(bridge.state); });
+    });
+  },
+};
+
+// Simulator controls: change what "Live" is doing.
+ready.then(() => {
+  const tempo = document.getElementById('simTempo');
+  const quant = document.getElementById('simQuant');
+  tempo.value = fake.song.tempo;
+  quant.value = fake.song.quant;
+  document.getElementById('simTempoVal').textContent = fake.song.tempo;
+  tempo.addEventListener('input', () => { fake.song.tempo = Number(tempo.value); document.getElementById('simTempoVal').textContent = tempo.value; });
+  quant.addEventListener('change', () => { fake.song.quant = Number(quant.value); });
+});
+`;
+
+const simPanel = `
+  <section class="panel sim">
+    <div class="simhead"><b>Simulated Live</b><span>Running in your browser. On your Mac, this talks to Ableton instead.</span></div>
+    <div class="simrow">
+      <label for="simTempo">Tempo <b id="simTempoVal">120</b></label>
+      <input id="simTempo" type="range" min="60" max="200" step="1" value="120">
+      <label for="simQuant">Global quantization</label>
+      <select id="simQuant">
+        <option value="0">None</option>
+        <option value="11">1/16</option>
+        <option value="7">1/4</option>
+        <option value="5">1/2</option>
+        <option value="4" selected>1 Bar</option>
+        <option value="3">2 Bars</option>
+        <option value="2">4 Bars</option>
+        <option value="1">8 Bars</option>
+      </select>
+    </div>
+  </section>`;
+
+const simStyle = `
+  .sim { border-style: dashed; }
+  .simhead { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; margin-bottom: 10px; }
+  .simhead span { color: var(--dim); font-size: 13px; }
+  .simrow { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px 12px; align-items: center; font-size: 14px; }
+  .simrow input[type=range] { width: 100%; accent-color: var(--play); }
+  .simrow select { font: inherit; font-size: 16px; color: var(--text); background: #25282c; border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
+`;
+
+const out = `<title>Setlist Controller</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>${style}${simStyle}
+  html, body { background: var(--bg); }
+</style>
+${main.replace('</main>', `${simPanel}\n</main>`)}
+<script>
+{
+${shims}
+${mod('./live', 'src/live.js')}
+define('../src/live', function (module, exports, require) { module.exports = require('./live'); });
+${mod('../sim/fake-live', 'sim/fake-live.js')}
+${boot}
+}
+</script>
+<script>
+{${pageScript}}
+</script>
+`;
+
+const dir = path.join(root, 'demo');
+fs.mkdirSync(dir, { recursive: true });
+fs.writeFileSync(path.join(dir, 'index.html'), out);
+console.log('Wrote demo/index.html');

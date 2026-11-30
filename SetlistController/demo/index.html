@@ -1,0 +1,708 @@
+<title>Setlist Controller</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #101113; --panel: #1a1c1f; --line: #2a2d31; --text: #eceef0; --dim: #8b9096;
+    --play: #3ccf7a; --queue: #f2b33d; --loop: #4aa8ff; --stop: #ff5c5c;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.4 system-ui, -apple-system, sans-serif; -webkit-tap-highlight-color: transparent; }
+  main { max-width: 720px; margin: 0 auto; padding: 16px max(16px, env(safe-area-inset-right, 0px)) 24px max(16px, env(safe-area-inset-left, 0px)); }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+  h1 { font-size: 16px; margin: 0; font-weight: 600; }
+  .status { display: flex; align-items: center; gap: 6px; color: var(--dim); font-size: 13px; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--stop); }
+  .dot.on { background: var(--play); }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px; margin-bottom: 12px; }
+  .now { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+  .now .name { font-size: 26px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .now .pos { font-variant-numeric: tabular-nums; color: var(--dim); white-space: nowrap; }
+  .bar { height: 8px; background: var(--line); border-radius: 4px; margin: 10px 0 8px; overflow: hidden; }
+  .bar > div { height: 100%; width: 0; background: var(--play); transition: width 60ms linear; }
+  .tl { position: relative; height: 44px; margin: 12px 0 10px; display: flex; gap: 2px; }
+  .tl .seg { position: relative; flex: 0 0 auto; background: #24272b; border-radius: 4px; overflow: hidden; display: flex; align-items: flex-end; padding: 0 5px 4px; font-size: 11px; color: var(--dim); white-space: nowrap; cursor: pointer; }
+  .tl .seg.current { background: #1d3a2a; color: var(--text); }
+  .tl .seg.queued { box-shadow: inset 0 0 0 2px var(--queue); color: var(--text); }
+  .tl .loopbrace { position: absolute; top: -6px; height: 4px; background: var(--loop); border-radius: 2px; }
+  .tl .head { position: absolute; top: -4px; bottom: -4px; width: 2px; background: #fff; border-radius: 1px; pointer-events: none; }
+  .meta { display: flex; flex-wrap: wrap; gap: 6px 14px; color: var(--dim); font-size: 13px; }
+  .meta b { color: var(--text); font-weight: 600; }
+  .transport { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  button { font: inherit; color: var(--text); background: #25282c; border: 1px solid var(--line); border-radius: 10px; padding: 12px 8px; cursor: pointer; touch-action: manipulation; }
+  button:active { transform: scale(0.97); }
+  button:disabled { opacity: 0.4; }
+  .transport .play { background: #1d3a2a; border-color: #2c5a40; }
+  .transport .stop { background: #3a1f1f; border-color: #5a2c2c; }
+  .notice { font-size: 13px; padding: 10px 12px; border-radius: 10px; margin-bottom: 12px; }
+  .notice.queued { background: #3a2f17; border: 1px solid #5c4a20; display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+  .notice.queued button { padding: 6px 10px; }
+  .notice.warn { background: #3a1f1f; border: 1px solid #5a2c2c; }
+  ol { list-style: none; margin: 0; padding: 0; }
+  li { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: center; padding: 10px; border-radius: 10px; border: 1px solid transparent; }
+  li + li { margin-top: 4px; }
+  li.current { border-color: var(--play); background: #16241c; }
+  li.queued { border-color: var(--queue); }
+  li.looping { border-color: var(--loop); background: #14202c; }
+  li .title { font-weight: 600; }
+  li .sub { color: var(--dim); font-size: 12px; font-variant-numeric: tabular-nums; }
+  li .actions { display: flex; gap: 6px; }
+  li .actions button { padding: 8px 10px; font-size: 13px; min-width: 56px; }
+  li .actions .q { color: var(--queue); }
+  li .actions .l { color: var(--loop); }
+  li .actions .l.on { background: var(--loop); color: #06121f; }
+  .empty { color: var(--dim); padding: 10px; }
+  .log { color: var(--dim); font-size: 12px; margin-top: 8px; min-height: 1.4em; }
+
+  .sim { border-style: dashed; }
+  .simhead { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; margin-bottom: 10px; }
+  .simhead span { color: var(--dim); font-size: 13px; }
+  .simrow { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px 12px; align-items: center; font-size: 14px; }
+  .simrow input[type=range] { width: 100%; accent-color: var(--play); }
+  .simrow select { font: inherit; font-size: 16px; color: var(--text); background: #25282c; border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
+
+  html, body { background: var(--bg); }
+</style>
+<main>
+  <header>
+    <h1>Setlist Controller</h1>
+    <div class="status"><span class="dot" id="dot"></span><span id="conn">Connecting…</span></div>
+  </header>
+
+  <section class="panel">
+    <div class="now"><div class="name" id="curName">—</div><div class="pos" id="pos">1.1</div></div>
+    <div class="bar"><div id="progress"></div></div>
+    <div class="tl" id="timeline" aria-label="Song timeline"></div>
+    <div class="meta">
+      <span><b id="tempo">—</b> BPM</span>
+      <span><b id="sig">—</b></span>
+      <span>Quantize <b id="quant">—</b></span>
+      <span id="remain"></span>
+    </div>
+  </section>
+
+  <div class="transport panel">
+    <button class="play" data-cmd="play">Play from start</button>
+    <button data-cmd="continue">Continue</button>
+    <button class="stop" data-cmd="stop">Stop</button>
+  </div>
+
+  <div id="queueBox"></div>
+  <div id="warnBox"></div>
+
+  <section class="panel">
+    <ol id="sections"></ol>
+    <div class="log" id="log"></div>
+  </section>
+
+  <section class="panel sim">
+    <div class="simhead"><b>Simulated Live</b><span>Running in your browser. On your Mac, this talks to Ableton instead.</span></div>
+    <div class="simrow">
+      <label for="simTempo">Tempo <b id="simTempoVal">120</b></label>
+      <input id="simTempo" type="range" min="60" max="200" step="1" value="120">
+      <label for="simQuant">Global quantization</label>
+      <select id="simQuant">
+        <option value="0">None</option>
+        <option value="11">1/16</option>
+        <option value="7">1/4</option>
+        <option value="5">1/2</option>
+        <option value="4" selected>1 Bar</option>
+        <option value="3">2 Bars</option>
+        <option value="2">4 Bars</option>
+        <option value="1">8 Bars</option>
+      </select>
+    </div>
+  </section>
+</main>
+
+<script>
+{
+
+// ---- tiny CommonJS loader -------------------------------------------------
+const modules = {};
+function define(name, fn) { modules[name] = { fn, module: null }; }
+function require(name) {
+  const m = modules[name];
+  if (!m) throw new Error('demo: no module ' + name);
+  if (!m.module) { m.module = { exports: {} }; m.fn(m.module, m.module.exports, require); }
+  return m.module.exports;
+}
+
+define('events', function (module) {
+  class EventEmitter {
+    constructor() { this._h = {}; }
+    on(ev, fn) { (this._h[ev] = this._h[ev] || []).push(fn); return this; }
+    emit(ev, ...a) { (this._h[ev] || []).forEach((fn) => fn(...a)); return true; }
+  }
+  module.exports = EventEmitter;
+});
+
+// OSC messages travel as plain objects instead of bytes.
+define('./osc', function (module) {
+  const unwrap = (a) => (a && typeof a === 'object' && 'f' in a ? a.f : a);
+  module.exports = {
+    f: (value) => ({ f: value }),
+    encode: (address, args = []) => ({ address, args: args.map(unwrap) }),
+    decode: (msg) => [msg],
+  };
+});
+define('../src/osc', function (module, exports, require) { module.exports = require('./osc'); });
+
+// UDP sockets become in-memory ports with a couple of ms of latency.
+define('dgram', function (module) {
+  const ports = {};
+  module.exports = {
+    createSocket() {
+      const h = {};
+      const sock = {
+        on(ev, fn) { h[ev] = fn; return sock; },
+        bind(port, cb) { sock.port = port; ports[port] = h; if (cb) setTimeout(cb, 0); },
+        send(msg, port) { setTimeout(() => { const t = ports[port]; if (t && t.message) t.message(msg, { address: '127.0.0.1', port: sock.port }); }, 2); },
+        close() { delete ports[sock.port]; },
+      };
+      return sock;
+    },
+  };
+});
+
+define("./live", function (module, exports, require) {
+// Talks to Ableton Live through the AbletonOSC remote script and keeps a live
+// picture of the transport + arrangement locators ("sections").
+// Adds what Live doesn't have natively: a queued jump that fires on time.
+
+const dgram = require('dgram');
+const EventEmitter = require('events');
+const osc = require('./osc');
+
+// Song.clip_trigger_quantization enum -> length in bars or beats (quarter notes).
+const QUANT = [
+  { name: 'None', beats: 0 },
+  { name: '8 Bars', bars: 8 },
+  { name: '4 Bars', bars: 4 },
+  { name: '2 Bars', bars: 2 },
+  { name: '1 Bar', bars: 1 },
+  { name: '1/2', beats: 2 },
+  { name: '1/2T', beats: 4 / 3 },
+  { name: '1/4', beats: 1 },
+  { name: '1/4T', beats: 2 / 3 },
+  { name: '1/8', beats: 0.5 },
+  { name: '1/8T', beats: 1 / 3 },
+  { name: '1/16', beats: 0.25 },
+  { name: '1/16T', beats: 1 / 6 },
+  { name: '1/32', beats: 0.125 },
+];
+
+const GET = (prop) => `/live/song/get/${prop}`;
+
+class LiveBridge extends EventEmitter {
+  constructor({ host = '127.0.0.1', port = 11000, listenPort = 11001 } = {}) {
+    super();
+    this.host = host;
+    this.port = port;
+    this.listenPort = listenPort;
+    this.lastReply = 0;
+    this.timers = [];
+    this.rawCues = '';
+    this.state = {
+      connected: false,
+      playing: false,
+      time: 0, // beats
+      tempo: 120,
+      sigNum: 4,
+      sigDen: 4,
+      quant: 4,
+      quantName: '1 Bar',
+      songLength: 0,
+      loop: { on: false, start: 0, length: 0 },
+      sections: [], // { name, start, end, cue } sorted by start; cue = AbletonOSC cue index
+      current: -1,
+      queued: null, // { index, keepLoop }
+      lastAction: null,
+      warning: null,
+    };
+  }
+
+  start() {
+    this.sock = dgram.createSocket('udp4');
+    this.sock.on('message', (buf) => {
+      let msgs;
+      try { msgs = osc.decode(buf); } catch { return; }
+      for (const m of msgs) this._onMessage(m);
+    });
+    this.sock.on('error', (err) => this.emit('error', err));
+    return new Promise((resolve) => {
+      this.sock.bind(this.listenPort, () => {
+        const every = (ms, fn) => { fn(); this.timers.push(setInterval(fn, ms)); };
+        every(40, () => this.send(GET('current_song_time')));
+        every(200, () => { this.send(GET('is_playing')); this.send(GET('loop')); this.send(GET('loop_start')); this.send(GET('loop_length')); });
+        every(1000, () => {
+          this.send('/live/test');
+          for (const p of ['tempo', 'signature_numerator', 'signature_denominator', 'clip_trigger_quantization', 'song_length']) this.send(GET(p));
+          this._setConnected(Date.now() - this.lastReply < 2500);
+        });
+        every(2000, () => this.send(GET('cue_points')));
+        resolve();
+      });
+    });
+  }
+
+  stop() {
+    this.timers.forEach(clearInterval);
+    this.timers = [];
+    if (this.sock) this.sock.close();
+  }
+
+  send(address, args = []) {
+    this.sock.send(osc.encode(address, args), this.port, this.host);
+  }
+
+  // ---- incoming ---------------------------------------------------------
+
+  _onMessage({ address, args }) {
+    this.lastReply = Date.now();
+    this._setConnected(true);
+    const s = this.state;
+    const v = args[0];
+    switch (address) {
+      case GET('current_song_time'):
+        s.time = v;
+        this._updateCurrent();
+        this._checkQueue();
+        break;
+      case GET('is_playing'): s.playing = !!v; break;
+      case GET('tempo'): s.tempo = v; break;
+      case GET('signature_numerator'): s.sigNum = v; this._buildSections(); break;
+      case GET('signature_denominator'): s.sigDen = v; this._buildSections(); break;
+      case GET('clip_trigger_quantization'):
+        s.quant = v;
+        s.quantName = (QUANT[v] || {}).name || String(v);
+        break;
+      case GET('song_length'):
+        if (s.songLength !== v) { s.songLength = v; this._buildSections(); }
+        break;
+      case GET('loop'): s.loop.on = !!v; break;
+      case GET('loop_start'): s.loop.start = v; break;
+      case GET('loop_length'): s.loop.length = v; break;
+      case GET('cue_points'): {
+        const key = JSON.stringify(args);
+        if (key !== this.rawCues) { this.rawCues = key; this._buildSections(); }
+        break;
+      }
+      default: return;
+    }
+    this._changed();
+  }
+
+  _setConnected(on) {
+    if (this.state.connected !== on) { this.state.connected = on; this._changed(); }
+  }
+
+  _changed() { this.emit('state', this.state); }
+
+  // ---- derived state ----------------------------------------------------
+
+  barBeats() { return (this.state.sigNum * 4) / this.state.sigDen; }
+
+  quantBeats() {
+    const q = QUANT[this.state.quant];
+    if (!q) return this.barBeats();
+    return q.bars ? q.bars * this.barBeats() : q.beats;
+  }
+
+  _buildSections() {
+    const args = this.rawCues ? JSON.parse(this.rawCues) : [];
+    const cues = [];
+    for (let i = 0; i + 1 < args.length; i += 2) cues.push({ name: args[i], start: args[i + 1], cue: i / 2 });
+    cues.sort((a, b) => a.start - b.start);
+    const s = this.state;
+    s.sections = cues.map((c, i) => {
+      const next = cues[i + 1];
+      const end = next ? next.start : Math.max(s.songLength, c.start + 4 * this.barBeats());
+      return { ...c, end };
+    });
+    if (s.queued && s.queued.index >= s.sections.length) s.queued = null;
+    this._updateCurrent();
+  }
+
+  _updateCurrent() {
+    const { sections, time } = this.state;
+    let cur = -1;
+    for (let i = 0; i < sections.length; i++) if (time >= sections[i].start - 1e-6) cur = i;
+    this.state.current = cur;
+  }
+
+  // ---- queue scheduler --------------------------------------------------
+  // Live quantizes locator jumps to the global quantization grid while playing.
+  // So we send the jump once the playhead is inside the last quantum before the
+  // section ends, and Live lands it exactly on the boundary.
+
+  _boundary() {
+    const s = this.state;
+    const cur = s.sections[s.current];
+    let end = cur ? cur.end : s.sections[0] ? s.sections[0].start : Infinity;
+    const loopEnd = s.loop.start + s.loop.length;
+    if (s.loop.on && s.time >= s.loop.start && s.time < loopEnd) end = loopEnd;
+    return end;
+  }
+
+  _checkQueue() {
+    const s = this.state;
+    if (!s.queued || !s.playing) return;
+    const q = this.quantBeats();
+    const lead = q > 0 ? q - 0.02 : (0.15 * s.tempo) / 60; // no quantization: ~150 ms early
+    if (s.time >= this._boundary() - lead) this._fireQueued();
+  }
+
+  _fireQueued() {
+    const { index, keepLoop } = this.state.queued;
+    const sec = this.state.sections[index];
+    this.state.queued = null;
+    if (!sec) return;
+    if (this.state.loop.on && !keepLoop) this._setLoop(false);
+    this.send('/live/song/cue_point/jump', [sec.cue]);
+    this._action(`Queued jump → ${sec.name}`);
+  }
+
+  _setLoop(on) {
+    this.send('/live/song/set/loop', [on ? 1 : 0]);
+    this.state.loop.on = on;
+  }
+
+  _action(text) {
+    this.state.lastAction = { text, at: Date.now() };
+    this._changed();
+  }
+
+  // ---- commands (from the UI) ------------------------------------------
+
+  command(cmd) {
+    const s = this.state;
+    const sec = s.sections[cmd.index];
+    const needsSection = ['jump', 'queue', 'loop'].includes(cmd.type);
+    if (needsSection && !sec) throw new Error(`No section at index ${cmd.index}`);
+
+    switch (cmd.type) {
+      case 'play': this.send('/live/song/start_playing'); this._action('Play'); break;
+      case 'continue': this.send('/live/song/continue_playing'); this._action('Continue'); break;
+      case 'stop': this.send('/live/song/stop_playing'); this._action('Stop'); break;
+      case 'jump':
+        // Immediate (Live still quantizes it to the next grid line while playing).
+        s.queued = null;
+        if (s.loop.on) this._setLoop(false);
+        this.send('/live/song/cue_point/jump', [sec.cue]);
+        this._action(`Jump → ${sec.name}`);
+        break;
+      case 'queue':
+        s.queued = { index: cmd.index, keepLoop: false };
+        this._action(`Queued ${sec.name} (after current section)`);
+        this._checkQueue();
+        break;
+      case 'cancelQueue':
+        s.queued = null;
+        this._action('Queue cleared');
+        break;
+      case 'loop':
+        // Loop brace = the section. If it isn't playing yet, queue a jump into it.
+        this.send('/live/song/set/loop_start', [osc.f(sec.start)]);
+        this.send('/live/song/set/loop_length', [osc.f(sec.end - sec.start)]);
+        this._setLoop(true);
+        Object.assign(s.loop, { start: sec.start, length: sec.end - sec.start });
+        if (cmd.index !== s.current) s.queued = { index: cmd.index, keepLoop: true };
+        this._action(`Looping ${sec.name}`);
+        break;
+      case 'unloop':
+        this._setLoop(false);
+        this._action('Loop released');
+        break;
+      case 'refresh':
+        this.rawCues = '';
+        this.send(GET('cue_points'));
+        break;
+      default:
+        throw new Error(`Unknown command: ${cmd.type}`);
+    }
+    // Warn when the grid is coarser than a section: Live would overshoot the boundary.
+    const q = this.quantBeats();
+    const short = s.sections.find((x) => x.end - x.start < q - 1e-6);
+    s.warning = short ? `Global quantization (${s.quantName}) is longer than section "${short.name}"; queued jumps will land late.` : null;
+    this._changed();
+  }
+}
+
+module.exports = { LiveBridge, QUANT };
+
+});
+define('../src/live', function (module, exports, require) { module.exports = require('./live'); });
+define("../sim/fake-live", function (module, exports, require) {
+// Fake Ableton Live + AbletonOSC for testing without Live.
+// Answers the same OSC addresses the bridge uses, advances the playhead at the
+// tempo, and quantizes locator jumps to the global grid like Live does.
+
+const dgram = require('dgram');
+const osc = require('../src/osc');
+const { QUANT } = require('../src/live');
+
+function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 4, log = false } = {}) {
+  const song = {
+    playing: false,
+    time: 0,
+    tempo,
+    sigNum: 4,
+    sigDen: 4,
+    quant,
+    loop: false,
+    loopStart: 0,
+    loopLength: 16,
+    // name, beat — deliberately not in time order, like Live can return them
+    cues: [['Intro', 0], ['Verse 1', 16], ['Chorus', 48], ['Verse 2', 80], ['Bridge', 112], ['Outro', 128]],
+    songLength: 144,
+    pendingJump: null, // { to, at }
+    jumps: [], // history: { to, at } for tests
+  };
+
+  const barBeats = () => (song.sigNum * 4) / song.sigDen;
+  const quantBeats = () => { const q = QUANT[song.quant]; return q.bars ? q.bars * barBeats() : q.beats; };
+  const nextGrid = (t) => { const q = quantBeats(); return q ? (Math.floor(t / q + 1e-9) + 1) * q : t; };
+
+  const sock = dgram.createSocket('udp4');
+  let replyHost = '127.0.0.1';
+  const reply = (address, args) => sock.send(osc.encode(address, args), replyPort, replyHost);
+
+  const getters = {
+    current_song_time: () => [osc.f(song.time)],
+    is_playing: () => [song.playing ? 1 : 0],
+    tempo: () => [osc.f(song.tempo)],
+    signature_numerator: () => [song.sigNum],
+    signature_denominator: () => [song.sigDen],
+    clip_trigger_quantization: () => [song.quant],
+    song_length: () => [osc.f(song.songLength)],
+    loop: () => [song.loop ? 1 : 0],
+    loop_start: () => [osc.f(song.loopStart)],
+    loop_length: () => [osc.f(song.loopLength)],
+    cue_points: () => song.cues.flatMap(([n, t]) => [n, osc.f(t)]),
+  };
+
+  function jumpTo(to) {
+    if (!song.playing || !quantBeats()) { song.time = to; song.jumps.push({ to, at: song.time }); return; }
+    song.pendingJump = { to, at: nextGrid(song.time) };
+  }
+
+  sock.on('message', (buf, rinfo) => {
+    replyHost = rinfo.address;
+    for (const { address, args } of osc.decode(buf)) {
+      if (log && !address.includes('/get/')) console.log('←', address, args.join(' '));
+      const v = args[0];
+      if (address === '/live/test') { reply('/live/test', ['ok']); continue; }
+      const get = address.match(/^\/live\/song\/get\/(\w+)$/);
+      if (get && getters[get[1]]) { reply(address, getters[get[1]]()); continue; }
+      switch (address) {
+        case '/live/song/start_playing': song.time = 0; song.playing = true; break;
+        case '/live/song/continue_playing': song.playing = true; break;
+        case '/live/song/stop_playing': song.playing = false; song.pendingJump = null; break;
+        case '/live/song/set/loop': song.loop = !!v; break;
+        case '/live/song/set/loop_start': song.loopStart = v; break;
+        case '/live/song/set/loop_length': song.loopLength = v; break;
+        case '/live/song/set/current_song_time': song.time = v; break;
+        case '/live/song/cue_point/jump': {
+          const cue = typeof v === 'string' ? song.cues.find((c) => c[0] === v) : song.cues[v];
+          if (cue) jumpTo(cue[1]);
+          break;
+        }
+      }
+    }
+  });
+
+  // Advance the playhead in small steps so jumps and loops are hit precisely.
+  let last = Date.now();
+  const timer = setInterval(() => {
+    const now = Date.now();
+    let dt = ((now - last) / 1000) * (song.tempo / 60);
+    last = now;
+    while (song.playing && dt > 0) {
+      const step = Math.min(dt, 0.01);
+      dt -= step;
+      const next = song.time + step;
+      const loopEnd = song.loopStart + song.loopLength;
+      if (song.pendingJump && next >= song.pendingJump.at) {
+        song.jumps.push({ to: song.pendingJump.to, at: song.pendingJump.at });
+        song.time = song.pendingJump.to + (next - song.pendingJump.at);
+        song.pendingJump = null;
+      } else if (song.loop && song.time < loopEnd && next >= loopEnd) {
+        song.time = song.loopStart + (next - loopEnd);
+      } else {
+        song.time = next;
+      }
+      if (song.time >= song.songLength) { song.playing = false; song.time = song.songLength; }
+    }
+  }, 5);
+
+  return new Promise((resolve) => sock.bind(port, () => resolve({
+    song,
+    close: () => { clearInterval(timer); sock.close(); },
+  })));
+}
+
+module.exports = { createFakeLive };
+
+if (require.main === module) {
+  createFakeLive({ log: true }).then(() => console.log('Fake Live listening on UDP 11000 (6 sections, 120 BPM, 1 bar quantization)'));
+}
+
+});
+
+const { LiveBridge } = require('./live');
+const { createFakeLive } = require('../sim/fake-live');
+const bridge = new LiveBridge();
+let fake;
+const ready = createFakeLive({ tempo: 120 }).then((f) => { fake = f; return bridge.start(); });
+
+window.SETLIST_TRANSPORT = {
+  send: (cmd) => ready.then(() => { try { bridge.command(cmd); return { ok: true }; } catch (e) { return { ok: false, error: e.message }; } }),
+  subscribe(onState) {
+    let queued = false;
+    bridge.on('state', () => {
+      if (queued) return;
+      queued = true;
+      requestAnimationFrame(() => { queued = false; onState(bridge.state); });
+    });
+  },
+};
+
+// Simulator controls: change what "Live" is doing.
+ready.then(() => {
+  const tempo = document.getElementById('simTempo');
+  const quant = document.getElementById('simQuant');
+  tempo.value = fake.song.tempo;
+  quant.value = fake.song.quant;
+  document.getElementById('simTempoVal').textContent = fake.song.tempo;
+  tempo.addEventListener('input', () => { fake.song.tempo = Number(tempo.value); document.getElementById('simTempoVal').textContent = tempo.value; });
+  quant.addEventListener('change', () => { fake.song.quant = Number(quant.value); });
+});
+
+}
+</script>
+<script>
+{
+  const $ = (id) => document.getElementById(id);
+  let st = null;
+
+  // How the page reaches the bridge. The demo build swaps this for an in-browser bridge.
+  const transport = window.SETLIST_TRANSPORT || {
+    send: (cmd) => fetch('/api/command', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cmd) }).then((r) => r.json()),
+    subscribe(onState, onError) {
+      const es = new EventSource('/events');
+      es.onmessage = (e) => onState(JSON.parse(e.data));
+      es.onerror = onError;
+    },
+  };
+
+  function send(cmd) {
+    transport.send(cmd)
+      .then((r) => { if (!r.ok) $('log').textContent = r.error; })
+      .catch(() => { $('log').textContent = 'Bridge unreachable'; });
+  }
+
+  // Tap a timeline segment to queue it.
+  $('timeline').addEventListener('click', (e) => {
+    const seg = e.target.closest('.seg');
+    if (seg) send({ type: 'queue', index: Number(seg.dataset.i) });
+  });
+
+  function renderTimeline(s) {
+    const tl = $('timeline');
+    const total = s.sections.length ? s.sections[s.sections.length - 1].end : 0;
+    if (!total) { tl.innerHTML = ''; return; }
+    const W = tl.clientWidth - 2 * (s.sections.length - 1);
+    const x = (beat) => {
+      // map a beat to px, accounting for the 2px gaps between segments
+      let px = 0;
+      for (let i = 0; i < s.sections.length; i++) {
+        const sec = s.sections[i], w = (sec.end - sec.start) / total * W;
+        if (beat < sec.end || i === s.sections.length - 1) return px + Math.min(w, Math.max(0, (beat - sec.start) / total * W));
+        px += w + 2;
+      }
+      return px;
+    };
+    const segs = s.sections.map((sec, i) => {
+      const cls = ['seg', i === s.current && 'current', s.queued && s.queued.index === i && 'queued'].filter(Boolean).join(' ');
+      return `<div class="${cls}" data-i="${i}" title="Queue ${esc(sec.name)}" style="width:${(sec.end - sec.start) / total * W}px">${esc(sec.name)}</div>`;
+    }).join('');
+    const brace = s.loop.on ? `<div class="loopbrace" style="left:${x(s.loop.start)}px;width:${x(s.loop.start + s.loop.length - 1e-6) - x(s.loop.start)}px"></div>` : '';
+    tl.innerHTML = segs + brace + `<div class="head" style="left:${x(s.time)}px"></div>`;
+  }
+
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-cmd]');
+    if (!b) return;
+    const cmd = { type: b.dataset.cmd };
+    if (b.dataset.index !== undefined) cmd.index = Number(b.dataset.index);
+    send(cmd);
+  });
+
+  function barBeat(t, s) {
+    const beatLen = 4 / s.sigDen, barLen = s.sigNum * beatLen;
+    const bar = Math.floor(t / barLen + 1e-9);
+    const beat = Math.floor((t - bar * barLen) / beatLen + 1e-9);
+    return `${bar + 1}.${beat + 1}`;
+  }
+  const secs = (beats, s) => { const x = Math.max(0, beats * 60 / s.tempo); return `${Math.floor(x / 60)}:${String(Math.floor(x % 60)).padStart(2, '0')}`; };
+  const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+  let listKey = '';
+  function render(s) {
+    st = s;
+    $('dot').classList.toggle('on', s.connected);
+    $('conn').textContent = s.connected ? (s.playing ? 'Live · playing' : 'Live · stopped') : 'No reply from Live';
+    const cur = s.sections[s.current];
+    $('curName').textContent = cur ? cur.name : '—';
+    $('pos').textContent = barBeat(s.time, s);
+    $('tempo').textContent = s.tempo.toFixed(1);
+    $('sig').textContent = `${s.sigNum}/${s.sigDen}`;
+    $('quant').textContent = s.quantName;
+    const loopEnd = s.loop.start + s.loop.length;
+    const inLoop = s.loop.on && s.time >= s.loop.start && s.time < loopEnd;
+    const start = inLoop ? s.loop.start : cur ? cur.start : 0;
+    const end = inLoop ? loopEnd : cur ? cur.end : 1;
+    $('progress').style.width = `${Math.min(100, Math.max(0, (s.time - start) / (end - start) * 100))}%`;
+    $('progress').style.background = inLoop ? 'var(--loop)' : 'var(--play)';
+    $('remain').textContent = cur ? `${inLoop ? 'Loop' : 'Section'} ends in ${secs(end - s.time, s)}` : '';
+
+    const q = s.queued && s.sections[s.queued.index];
+    $('queueBox').innerHTML = q
+      ? `<div class="notice queued"><span>Next: <b>${esc(q.name)}</b> — jumps when ${inLoop ? 'the loop' : 'this section'} ends</span><button data-cmd="cancelQueue">Cancel</button></div>`
+      : '';
+    $('warnBox').innerHTML = s.warning ? `<div class="notice warn">${esc(s.warning)}</div>` : '';
+
+    // Rebuild the list only when its structure changes; toggle classes otherwise.
+    const key = JSON.stringify(s.sections);
+    if (key !== listKey) {
+      listKey = key;
+      $('sections').innerHTML = s.sections.length ? s.sections.map((x, i) => `
+        <li data-i="${i}">
+          <div><div class="title">${esc(x.name)}</div><div class="sub">Bar ${barBeat(x.start, s).split('.')[0]} · ${secs(x.end - x.start, s)}</div></div>
+          <div class="actions">
+            <button data-cmd="jump" data-index="${i}">Jump</button>
+            <button class="q" data-cmd="queue" data-index="${i}">Queue</button>
+            <button class="l" data-cmd="loop" data-index="${i}">Loop</button>
+          </div>
+        </li>`).join('') : '<div class="empty">No locators found. Add locators in Live\'s Arrangement View (one per section).</div>';
+    }
+    document.querySelectorAll('#sections li').forEach((li) => {
+      const i = Number(li.dataset.i), x = s.sections[i];
+      const looping = s.loop.on && Math.abs(s.loop.start - x.start) < 1e-3 && Math.abs(loopEnd - x.end) < 1e-3;
+      li.classList.toggle('current', i === s.current);
+      li.classList.toggle('queued', !!s.queued && s.queued.index === i);
+      li.classList.toggle('looping', looping);
+      const lb = li.querySelector('.l');
+      lb.classList.toggle('on', looping);
+      lb.dataset.cmd = looping ? 'unloop' : 'loop';
+      lb.textContent = looping ? 'Unloop' : 'Loop';
+    });
+    if (s.lastAction) $('log').textContent = s.lastAction.text;
+    renderTimeline(s);
+  }
+
+  transport.subscribe(render, () => { $('dot').classList.remove('on'); $('conn').textContent = 'Bridge offline — retrying'; });
+  window.addEventListener('resize', () => st && renderTimeline(st));
+}
+</script>

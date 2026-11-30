@@ -6,12 +6,13 @@
 <title>Setlist Controller</title>
 <style>
   :root {
+    color-scheme: dark;
     --bg: #101113; --panel: #1a1c1f; --line: #2a2d31; --text: #eceef0; --dim: #8b9096;
     --play: #3ccf7a; --queue: #f2b33d; --loop: #4aa8ff; --stop: #ff5c5c;
   }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.4 system-ui, -apple-system, sans-serif; -webkit-tap-highlight-color: transparent; }
-  main { max-width: 720px; margin: 0 auto; padding: 16px; }
+  main { max-width: 720px; margin: 0 auto; padding: 16px max(16px, env(safe-area-inset-right, 0px)) 24px max(16px, env(safe-area-inset-left, 0px)); }
   header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
   h1 { font-size: 16px; margin: 0; font-weight: 600; }
   .status { display: flex; align-items: center; gap: 6px; color: var(--dim); font-size: 13px; }
@@ -23,6 +24,12 @@
   .now .pos { font-variant-numeric: tabular-nums; color: var(--dim); white-space: nowrap; }
   .bar { height: 8px; background: var(--line); border-radius: 4px; margin: 10px 0 8px; overflow: hidden; }
   .bar > div { height: 100%; width: 0; background: var(--play); transition: width 60ms linear; }
+  .tl { position: relative; height: 44px; margin: 12px 0 10px; display: flex; gap: 2px; }
+  .tl .seg { position: relative; flex: 0 0 auto; background: #24272b; border-radius: 4px; overflow: hidden; display: flex; align-items: flex-end; padding: 0 5px 4px; font-size: 11px; color: var(--dim); white-space: nowrap; cursor: pointer; }
+  .tl .seg.current { background: #1d3a2a; color: var(--text); }
+  .tl .seg.queued { box-shadow: inset 0 0 0 2px var(--queue); color: var(--text); }
+  .tl .loopbrace { position: absolute; top: -6px; height: 4px; background: var(--loop); border-radius: 2px; }
+  .tl .head { position: absolute; top: -4px; bottom: -4px; width: 2px; background: #fff; border-radius: 1px; pointer-events: none; }
   .meta { display: flex; flex-wrap: wrap; gap: 6px 14px; color: var(--dim); font-size: 13px; }
   .meta b { color: var(--text); font-weight: 600; }
   .transport { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
@@ -62,6 +69,7 @@
   <section class="panel">
     <div class="now"><div class="name" id="curName">—</div><div class="pos" id="pos">1.1</div></div>
     <div class="bar"><div id="progress"></div></div>
+    <div class="tl" id="timeline" aria-label="Song timeline"></div>
     <div class="meta">
       <span><b id="tempo">—</b> BPM</span>
       <span><b id="sig">—</b></span>
@@ -88,10 +96,49 @@
   const $ = (id) => document.getElementById(id);
   let st = null;
 
+  // How the page reaches the bridge. The demo build swaps this for an in-browser bridge.
+  const transport = window.SETLIST_TRANSPORT || {
+    send: (cmd) => fetch('/api/command', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cmd) }).then((r) => r.json()),
+    subscribe(onState, onError) {
+      const es = new EventSource('/events');
+      es.onmessage = (e) => onState(JSON.parse(e.data));
+      es.onerror = onError;
+    },
+  };
+
   function send(cmd) {
-    fetch('/api/command', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cmd) })
-      .then((r) => r.json()).then((r) => { if (!r.ok) $('log').textContent = r.error; })
+    transport.send(cmd)
+      .then((r) => { if (!r.ok) $('log').textContent = r.error; })
       .catch(() => { $('log').textContent = 'Bridge unreachable'; });
+  }
+
+  // Tap a timeline segment to queue it.
+  $('timeline').addEventListener('click', (e) => {
+    const seg = e.target.closest('.seg');
+    if (seg) send({ type: 'queue', index: Number(seg.dataset.i) });
+  });
+
+  function renderTimeline(s) {
+    const tl = $('timeline');
+    const total = s.sections.length ? s.sections[s.sections.length - 1].end : 0;
+    if (!total) { tl.innerHTML = ''; return; }
+    const W = tl.clientWidth - 2 * (s.sections.length - 1);
+    const x = (beat) => {
+      // map a beat to px, accounting for the 2px gaps between segments
+      let px = 0;
+      for (let i = 0; i < s.sections.length; i++) {
+        const sec = s.sections[i], w = (sec.end - sec.start) / total * W;
+        if (beat < sec.end || i === s.sections.length - 1) return px + Math.min(w, Math.max(0, (beat - sec.start) / total * W));
+        px += w + 2;
+      }
+      return px;
+    };
+    const segs = s.sections.map((sec, i) => {
+      const cls = ['seg', i === s.current && 'current', s.queued && s.queued.index === i && 'queued'].filter(Boolean).join(' ');
+      return `<div class="${cls}" data-i="${i}" title="Queue ${esc(sec.name)}" style="width:${(sec.end - sec.start) / total * W}px">${esc(sec.name)}</div>`;
+    }).join('');
+    const brace = s.loop.on ? `<div class="loopbrace" style="left:${x(s.loop.start)}px;width:${x(s.loop.start + s.loop.length - 1e-6) - x(s.loop.start)}px"></div>` : '';
+    tl.innerHTML = segs + brace + `<div class="head" style="left:${x(s.time)}px"></div>`;
   }
 
   document.addEventListener('click', (e) => {
@@ -162,14 +209,11 @@
       lb.textContent = looping ? 'Unloop' : 'Loop';
     });
     if (s.lastAction) $('log').textContent = s.lastAction.text;
+    renderTimeline(s);
   }
 
-  function connect() {
-    const es = new EventSource('/events');
-    es.onmessage = (e) => render(JSON.parse(e.data));
-    es.onerror = () => { $('dot').classList.remove('on'); $('conn').textContent = 'Bridge offline — retrying'; };
-  }
-  connect();
+  transport.subscribe(render, () => { $('dot').classList.remove('on'); $('conn').textContent = 'Bridge offline — retrying'; });
+  window.addEventListener('resize', () => st && renderTimeline(st));
 </script>
 </body>
 </html>
