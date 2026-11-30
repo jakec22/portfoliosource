@@ -34,7 +34,7 @@ const COUNT_IN_SET = {
 // Without it, requests for track "master" get no reply, like real AbletonOSC.
 // cuesTrack: add a "Cues" MIDI track (true, or an array of the clip names already on it); cue clips the bridge writes there are
 // recorded in song.cuesPlayed when Live would start them.
-function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 4, log = false, cues = DEMO_SET.cues, songLength = DEMO_SET.songLength, ignoreSetTime = false, masterAddon = true, cuesTrack = false } = {}) {
+function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 4, log = false, cues = DEMO_SET.cues, songLength = DEMO_SET.songLength, ignoreSetTime = false, masterAddon = true, cuesTrack = false, launchFromLastStart = false } = {}) {
   const song = {
     playing: false,
     time: 0,
@@ -210,7 +210,7 @@ function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 
       const get = address.match(/^\/live\/song\/get\/(\w+)$/);
       if (get && getters[get[1]]) { reply(address, getters[get[1]]()); continue; }
       switch (address) {
-        case '/live/song/start_playing': song.time = song.marker; song.stopPos = null; song.playing = true; break;
+        case '/live/song/start_playing': song.time = song.marker; song.stopPos = null; song.playing = true; song.lastStart = song.time; break;
         case '/live/song/continue_playing': if (!song.playing && song.stopPos !== null) song.time = song.stopPos; song.stopPos = null; song.playing = true; break;
         case '/live/song/stop_playing':
           if (song.playing) { song.stopPos = song.time; song.time = song.marker; }
@@ -232,7 +232,8 @@ function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 
           { const bar = barBeats(); const fresh = !song.playing || Date.now() - (song.firedStartAt || 0) < 60; song.playingSlots[track] = { slot, at: fresh ? (song.playing ? song.time : song.marker) : (Math.floor(song.time / bar + 1e-9) + 1) * bar }; }
           song.backToArranger = true;
           song.events.push(['fire', song.tracks[track].clips[slot]]);
-          if (!song.playing) { song.time = song.marker; song.stopPos = null; song.playing = true; song.firedStartAt = Date.now(); }
+          // launchFromLastStart: a Live that starts a clip launch from where playback last began, ignoring locator moves since.
+          if (!song.playing) { song.time = launchFromLastStart ? song.lastStart || 0 : song.marker; song.stopPos = null; song.playing = true; song.firedStartAt = Date.now(); song.lastStart = song.time; }
           break;
         }
         case '/live/track/stop_all_clips':

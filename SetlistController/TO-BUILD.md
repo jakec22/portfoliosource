@@ -35,6 +35,7 @@ The app already launches pads. This is the Live-side build.
   - [ ] tempo and time signature change in Live
   - [ ] click and pad start **together**. If the click or pad comes in a bar late, report it and I'll change how the clips are launched.
   - [ ] Live's metronome stays off (unless there's no click clip for that meter)
+- [ ] **[check]** After a Live song has played and stopped, start a click & pad song: your arrangement tracks stay silent. If the red line says "Live started the click & pad song at beat …", report the beat. Live is launching from the song's start, and the app is correcting it after about 50 ms, so you may hear a blip of the song.
 - [ ] **[check]** Next to another click & pad song while playing: the tempo changes, and the new click and pad come in on the next bar.
 - [ ] **[check]** Stop, and Next into a Live song:
   - [ ] the click and pad clips stop

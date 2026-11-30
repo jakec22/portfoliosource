@@ -20,7 +20,7 @@ test('cue clips go in empty slots; your clips are left alone', async (t) => {
   let bridge = new LiveBridge({ port: 14200, listenPort: 14201 });
   await bridge.start();
   t.after(() => { bridge.stop(); live.close(); });
-  await until(() => bridge.state.connected && bridge.state.cues.track !== null && bridge.cueSlots);
+  await until(() => bridge.state.connected && bridge.state.cues.track !== null && bridge.cueSlots && ours(live).every((x) => x[1]) && ours(live).length === 2);
   assert.deepStrictEqual(ours(live), [[1, 'Setlist cue A'], [3, 'Setlist cue B']], 'slots 0 and 2 hold your clips');
 
   // play through a section change so a cue gets written and launched

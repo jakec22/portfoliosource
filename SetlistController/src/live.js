@@ -188,6 +188,7 @@ class LiveBridge extends EventEmitter {
     switch (address) {
       case GET('current_song_time'):
         s.time = v;
+        if (this.padPlace) this._checkPadPlace();
         this._updateCurrent();
         this._checkQueue();
         this._checkSongEnd();
@@ -771,6 +772,7 @@ class LiveBridge extends EventEmitter {
     if (!this.saved) this.saved = { tempo: s.tempo, sigNum: s.sigNum, sigDen: s.sigDen, metronome: !!this.metronome };
     this.padSettleUntil = Date.now() + 1500;
     this._jump([this.clickCue]); // stopped: moves Live's insert marker there
+    if (s.padRig.clickArea !== null) this.send('/live/song/set/current_song_time', [osc.f(s.padRig.clickArea)]);
     this._padSound(song);
     const click = this._clickSlot(song);
     const fading = this._padSlot(song) !== null && s.padFade.in > 0; // also reports a missing pad clip now
@@ -791,6 +793,7 @@ class LiveBridge extends EventEmitter {
       this.padKey = p !== null ? keyRoot(cur.key) : null;
       if (p !== null && fading) this._whenPadStarts(p, () => this._rampPads(0, this.padHome, s.padFade.in));
       if (c === null && p === null) this.send('/live/song/start_playing');
+      this.padPlace = { until: Date.now() + 2500, last: null };
       setTimeout(() => { if (s.pad && s.pad.playing && !this.liveRunning) this.send('/live/song/start_playing'); }, 300);
     }, 120);
     s.pad = { id: song.id, playing: true, startBeat: s.padRig.clickArea, click: click === null ? 'metronome' : 'track' };
@@ -798,6 +801,25 @@ class LiveBridge extends EventEmitter {
     if (!s.setStartedAt) s.setStartedAt = Date.now();
     this._updateCurrent();
     this._action(`Playing ${song.title}`);
+  }
+
+  // Just after a click & pad song starts: Live must be playing in the Click &
+  // Pad area. If it started somewhere else (back at a song's start, so your
+  // arrangement tracks play along), move it there straight away, keeping the
+  // position within the bar so the click stays on the beat.
+  _checkPadPlace() {
+    const s = this.state, p = this.padPlace, area = s.padRig.clickArea;
+    if (Date.now() > p.until || !s.pad || !s.pad.playing || area === null) { this.padPlace = null; return; }
+    const moving = p.last !== null && s.time > p.last + 1e-6;
+    p.last = s.time;
+    if (!moving) return; // not running yet
+    if (s.time >= area - 0.01) { this.padPlace = null; return; } // in the right place
+    this.padPlace = null;
+    const bar = this.barBeats();
+    const into = ((s.time % bar) + bar) % bar;
+    this.jumpInFlightUntil = Date.now() + 300;
+    this.send('/live/song/set/current_song_time', [osc.f(area + into)]);
+    this._error(`Live started the click & pad song at beat ${s.time.toFixed(1)} instead of the Click & Pad locator, so it was moved there.`);
   }
 
   // Tempo and time signature; the click (a clip on the Click track for this
