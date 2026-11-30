@@ -56,7 +56,11 @@ const items = {
 };
 
 // A fetch that answers like Planning Center. `calls` records requests for tests.
-function createSampleFetch({ calls = [] } = {}) {
+// liveIndex(): position of Services LIVE in plan 9001's items (-1 = not live).
+// By default it steps through the plan every 15 seconds, for the demo.
+function createSampleFetch({ calls = [], liveIndex } = {}) {
+  const t0 = Date.now();
+  const where = liveIndex || (() => Math.floor((Date.now() - t0) / 15000) % items[9001].data.length);
   const json = (status, body) => ({ ok: status < 400, status, json: async () => body });
   return async function fetch(url, opts = {}) {
     calls.push({ url, method: opts.method || 'GET', headers: opts.headers || {} });
@@ -75,6 +79,17 @@ function createSampleFetch({ calls = [] } = {}) {
       const all = Object.values(plans).flatMap((x) => [...x.future, ...x.past]);
       const p = all.find((x) => x.id === m[2]);
       return p ? json(200, { data: p }) : json(404, {});
+    }
+    if ((m = path.match(/^\/service_types\/(\d+)\/plans\/(\d+)\/live$/))) {
+      const list = (items[m[2]] || { data: [] }).data;
+      const i = m[2] === '9001' ? where() : -1;
+      const time = (id, item) => item ? { type: 'ItemTime', id, attributes: {}, relationships: { item: { data: { type: 'Item', id: item.id } } } } : null;
+      const cur = time('t1', i >= 0 ? list[i] : null);
+      const nxt = time('t2', i >= 0 ? list[i + 1] : null);
+      return json(200, {
+        data: { type: 'Live', id: m[2], attributes: { title: '' }, relationships: { current_item_time: { data: cur ? { type: 'ItemTime', id: 't1' } : null }, next_item_time: { data: nxt ? { type: 'ItemTime', id: 't2' } : null } } },
+        included: [cur, nxt].filter(Boolean),
+      });
     }
     if ((m = path.match(/^\/service_types\/(\d+)\/plans\/(\d+)\/items$/))) {
       const doc = items[m[2]];

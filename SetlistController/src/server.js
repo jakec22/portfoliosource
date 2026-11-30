@@ -50,7 +50,11 @@ function makePcoClient() {
   }
   return cfg.appId && cfg.secret ? createPcoClient(cfg) : null;
 }
-const pco = createPcoRoutes({ client: makePcoClient(), bridge });
+const pcoClient = makePcoClient();
+const pco = createPcoRoutes({ client: pcoClient, bridge });
+// Shows where Planning Center Services LIVE is (read-only, display only).
+const { createPcoLiveFollower } = require('./pco-live');
+const pcoLive = createPcoLiveFollower({ client: pcoClient, bridge });
 
 const clients = new Set();
 let pending = false;
@@ -119,6 +123,7 @@ const server = http.createServer((req, res) => {
 });
 
 bridge.start().then(() => {
+  pcoLive.start();
   server.listen(HTTP_PORT, '0.0.0.0', () => {
     console.log(`Talking to AbletonOSC at ${bridge.host}:${bridge.port} (listening on ${bridge.listenPort})`);
     console.log(`Setlist file: ${setlistFile}`);

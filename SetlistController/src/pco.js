@@ -58,6 +58,25 @@ function createPcoClient({ appId, secret, fetch = globalThis.fetch, base = BASE,
       return [...(future.data || []).map((d) => plan(d, 'upcoming')), ...(past.data || []).map((d) => plan(d, 'past'))];
     },
 
+    // Where Services LIVE is in a plan: the current and next item ids (null when
+    // LIVE hasn't started). Read-only: a GET, like everything else here.
+    async live(serviceTypeId, planId) {
+      const st = encodeURIComponent(serviceTypeId);
+      const pl = encodeURIComponent(planId);
+      const doc = await get(`/service_types/${st}/plans/${pl}/live?include=current_item_time,next_item_time`);
+      const inc = new Map((doc.included || []).map((x) => [`${x.type}:${x.id}`, x]));
+      const rel = (d, name) => d && d.relationships && d.relationships[name] && d.relationships[name].data;
+      // An ItemTime points at its plan item.
+      const itemOf = (name) => {
+        const ref = rel(doc.data, name);
+        if (!ref) return null;
+        const t = inc.get(`${ref.type}:${ref.id}`);
+        const item = rel(t, 'item');
+        return item ? String(item.id) : t && t.attributes && t.attributes.item_id ? String(t.attributes.item_id) : null;
+      };
+      return { currentItemId: itemOf('current_item_time'), nextItemId: itemOf('next_item_time') };
+    },
+
     async plan(serviceTypeId, planId) {
       const st = encodeURIComponent(serviceTypeId);
       const pl = encodeURIComponent(planId);

@@ -85,7 +85,10 @@ const ready = createFakeLive({ tempo: 120, ...COUNT_IN_SET }).then((f) => { fake
 const { createPcoClient } = require('./pco');
 const { createPcoRoutes } = require('./pco-routes');
 const { createSampleFetch } = require('../sim/pco-sample');
-const pcoHandle = createPcoRoutes({ client: createPcoClient({ appId: 'demo', secret: 'demo', fetch: createSampleFetch() }), bridge });
+const pcoClient = createPcoClient({ appId: 'demo', secret: 'demo', fetch: createSampleFetch() });
+const pcoHandle = createPcoRoutes({ client: pcoClient, bridge });
+// PCO Live in the demo steps through the sample plan every 15 seconds.
+ready.then(() => require('./pco-live').createPcoLiveFollower({ client: pcoClient, bridge }).start());
 
 window.SETLIST_TRANSPORT = {
   pco: (method, route, query, body) => ready.then(() => pcoHandle(method, route, query || {}, body || {})),
@@ -155,6 +158,7 @@ ${mod('./songs', 'src/songs.js')}
 ${mod('./live', 'src/live.js')}
 ${mod('./pco', 'src/pco.js')}
 ${mod('./pco-routes', 'src/pco-routes.js')}
+${mod('./pco-live', 'src/pco-live.js')}
 ${mod('../sim/pco-sample', 'sim/pco-sample.js')}
 define('../src/live', function (module, exports, require) { module.exports = require('./live'); });
 ${mod('../sim/fake-live', 'sim/fake-live.js')}

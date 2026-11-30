@@ -67,6 +67,9 @@ class LiveBridge extends EventEmitter {
       // Live runs on the "Click & Pad" locator with its metronome on and the
       // song's clip on the Pads track. startBeat: where the click started.
       pad: null, // { id, playing, startBeat }
+      // Planning Center Services LIVE, for display only (see pco-live.js).
+      pcoFollow: true,
+      pcoLive: { status: 'off', current: null, next: null },
       // What the Live set offers for click & pad songs.
       // track: Pads track index; clickTrack: Click track index; meters: click clips found
       padRig: { track: null, keys: [], clickTrack: null, meters: [], clickArea: null }, // clickArea: beat of the Click & Pad locator
@@ -308,6 +311,12 @@ class LiveBridge extends EventEmitter {
     });
     const n = list.songs.filter((x) => !x.skip).length;
     this._action(`Loaded ${list.name} from Planning Center (${n} song${n === 1 ? '' : 's'})`);
+  }
+
+  // Display only: where Planning Center Services LIVE is. Never touches the transport.
+  setPcoLive(v) {
+    this.state.pcoLive = v;
+    this._changed();
   }
 
   // Changes to the document itself (which setlist, names, notes, target time).
@@ -863,6 +872,10 @@ class LiveBridge extends EventEmitter {
       case 'setTarget': // { time: 'HH:MM' } or { time: null }
         if (cmd.time !== null && !/^\d{2}:\d{2}$/.test(cmd.time || '')) throw new Error('Use a time like 21:30');
         this._editDoc((doc) => { activeSetlist(doc).targetEnd = cmd.time; });
+        break;
+      case 'followPcoLive': // show where Planning Center Services LIVE is (display only)
+        s.pcoFollow = !!cmd.on;
+        if (!s.pcoFollow) s.pcoLive = { status: 'off', current: null, next: null };
         break;
       case 'resetSetTimer':
         s.setStartedAt = s.playing ? Date.now() : null;
