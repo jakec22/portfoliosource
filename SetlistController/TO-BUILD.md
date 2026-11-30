@@ -23,7 +23,7 @@ The app already launches pads. This is the Live-side build.
 ## 2. Click track and the click & pad flow
 
 - [ ] **[you]** Add a locator named **`Click & Pad`** in empty arrangement space after your last song.
-- [ ] **[you]** Click track: a track named **`Click`**, routed to in-ears. It can be the Click track your stems already use.
+- [x] **[you]** Click track: a track named **`Click`**, routed to in-ears. It can be the Click track your stems already use.
   - One-bar looped Session clips named by meter: `4/4`, `3/4`, `6/8`, `12/8` … Add every meter you play.
   - MIDI clips with your click sounds (accent on beat 1, plus the 6/8 or 12/8 accents you like) follow tempo automatically.
   - Audio click clips need warp on.
