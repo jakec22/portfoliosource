@@ -1,8 +1,6 @@
 # Setlist Controller
 
-Lets you jump between song sections in Ableton Live, queue a section to play next, and loop a section, from any phone, tablet or laptop on your network.
-
-This is step 1: the bridge to Live plus a test page. The full setlist UI comes next.
+A stage controller for Ableton Live. It runs your setlist, jumps between song sections, queues a section to play next, and loops a section. Use it from any phone, tablet or laptop on your network.
 
 ## How it works
 
@@ -15,6 +13,36 @@ This is step 1: the bridge to Live plus a test page. The full setlist UI comes n
 - **Jump** goes to a section immediately. While Live is playing, it waits for the next line of your Global Quantization grid, so the jump stays in time.
 - **Queue** jumps to a section when the current section ends. Live has no queue of its own, so the bridge watches the playhead and sends the jump during the last quantization step before the boundary. Live then lands it exactly on the downbeat.
 - **Loop** sets Live's arrangement loop to the section, so it repeats with no gaps. If you queue something while a section loops, the loop is released and the jump happens at the end of the loop. Looping a section that isn't playing yet queues a jump into it.
+
+## Songs and the setlist
+
+Name your locators in Live's Arrangement View like this:
+
+| Locator name | Meaning |
+|---|---|
+| `Glass Harbor: Intro` | The first section of the song "Glass Harbor" |
+| `Glass Harbor: Chorus` | Another section of the same song |
+| `Chorus` | A plain name is a section of the song above it |
+| `END` | Where the song stops. The space until the next song isn't played |
+
+A locator with a new title before the colon starts a new song.
+
+The **Setlist** panel shows the songs in play order. Tap **Edit** to:
+- reorder songs. The play order can differ from the order in the arrangement.
+- choose what happens at the end of each song:
+  - **Stop at the end** (default): Live stops just before the next song and the playhead moves to the next song in the setlist, ready for Play.
+  - **Play into next song**: the next setlist song starts on the downbeat where this one ends, even if it's somewhere else in the arrangement.
+- skip a song for tonight.
+- write notes that show large on the Perform screen (capo, who counts in, cues).
+
+These settings are saved to `setlist.json` next to the code. Set `SETLIST_FILE` to keep a different file per show. Renaming a locator in Live creates a new song entry, but notes for the old name are kept in the file.
+
+### On stage
+
+- **Play/Stop**, **Restart** (press it again at the start of a song to go to the previous song) and **Next song**. While playing, Next song waits for the end of the current section.
+- **Section pads** for the current song. The Queue / Jump / Loop switch sets what tapping a pad does. You can also tap a section on the song timeline.
+- **Laptop keys:** `Space` play/stop, `→` / `Page Down` next song, `←` / `Page Up` restart, `1`–`9` sections, `Q` `J` `L` switch mode, `Esc` cancel queue. Most Bluetooth page-turner pedals send arrows or Page Up/Down, so they work as foot switches.
+- On a phone or narrow tablet, switch between **Perform** and **Setlist** with the tabs at the bottom.
 
 ## Setup
 
@@ -38,9 +66,11 @@ In your Live set:
 ## Try it without Live
 
 ```
-npm run sim     # terminal 1: fake Live with 6 sections at 120 BPM
+npm run sim     # terminal 1: fake Live with a 3-song set at 120 BPM
 npm start       # terminal 2
 ```
+
+`npm run demo` builds `demo/index.html`, a single page with the bridge and the fake Live running in the browser and no server needed.
 
 ## Tests
 
@@ -48,7 +78,7 @@ npm start       # terminal 2
 npm test
 ```
 
-The tests run the real bridge against the simulator over UDP. They check that queued jumps land exactly on section boundaries, that immediate jumps snap to the bar grid, and that a looped section exits on its loop end.
+The tests run the real bridge against the simulator over UDP. They check that queued jumps land exactly on section boundaries, that immediate jumps snap to the bar grid, and that a looped section exits on its loop end. They also check song parsing and setlist editing, and that a song either stops at its END or plays straight into the next setlist song on the downbeat.
 
 ## Settings (environment variables)
 
@@ -58,6 +88,7 @@ The tests run the real bridge against the simulator over UDP. They check that qu
 | `LIVE_HOST`   | `127.0.0.1` | Computer running Live + AbletonOSC            |
 | `LIVE_PORT`   | `11000`     | Port AbletonOSC listens on                    |
 | `LISTEN_PORT` | `11001`     | Port AbletonOSC replies to                    |
+| `SETLIST_FILE`| `./setlist.json` | Where song order, notes and options are saved |
 
 ## API
 
@@ -68,6 +99,9 @@ The tests run the real bridge against the simulator over UDP. They check that qu
   - `{"type":"jump","index":2}`
   - `{"type":"queue","index":0}`, `{"type":"cancelQueue"}`
   - `{"type":"loop","index":1}`, `{"type":"unloop"}`
+  - `{"type":"playSong","id":"Glass Harbor"}`, `{"type":"nextSong"}`, `{"type":"restartSong"}`
+  - `{"type":"updateSong","id":"…","notes":"…","skip":false,"after":"stop"|"next"}`
+  - `{"type":"moveSong","id":"…","to":0}`
   - `{"type":"refresh"}` re-reads the locators. They are also re-read every 2 seconds.
 
 `index` is the section's position in `state.sections`, which is sorted by time.
@@ -77,4 +111,5 @@ The tests run the real bridge against the simulator over UDP. They check that qu
 - It works with Arrangement View only. Session View clips aren't supported yet.
 - If Global Quantization is longer than a section (say `4 Bars` on a 2-bar section), queued jumps land late. The page shows a warning when that happens.
 - Locators should sit on bar lines. Quantized jumps snap to the bar grid counted from the start of the song, and tempo or time-signature changes inside the set aren't handled.
+- **Stop at the end** stops about 80 ms before the next locator, so leave a little silence before each `END`. A song that plays into the next one is handled on the beat by Live, so it has no such gap.
 - AbletonOSC is a community project, not an official Ableton product. Do a full run-through with your Live version before playing live.

@@ -21,7 +21,8 @@ test('OSC round trip', () => {
 
 test('bridge against fake Live', async (t) => {
   // 480 BPM = 8 beats/s; 1 bar quantization
-  const live = await createFakeLive({ port: 12000, replyPort: 12001, tempo: 480 });
+  const cues = [['Intro', 0], ['Verse 1', 16], ['Chorus', 48], ['Verse 2', 80], ['Bridge', 112], ['Outro', 128]];
+  const live = await createFakeLive({ port: 12000, replyPort: 12001, tempo: 480, cues, songLength: 144 });
   const bridge = new LiveBridge({ port: 12000, listenPort: 12001 });
   await bridge.start();
   t.after(() => { bridge.stop(); live.close(); });

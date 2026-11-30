@@ -6,7 +6,18 @@ const dgram = require('dgram');
 const osc = require('../src/osc');
 const { QUANT } = require('../src/live');
 
-function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 4, log = false } = {}) {
+// A short three-song set. Locator names follow the "Title: Section" convention;
+// listed out of order on purpose, like Live can return them.
+const DEMO_SET = {
+  cues: [
+    ['Glass Harbor: Intro', 0], ['Glass Harbor: Verse', 16], ['Glass Harbor: Chorus', 48], ['Glass Harbor: Outro', 80], ['END', 96],
+    ['Paper Lanterns: Intro', 240], ['Paper Lanterns: Verse', 256], ['Paper Lanterns: Chorus', 288], ['Paper Lanterns: Outro', 320], ['END', 336],
+    ['Low Orbit: Intro', 104], ['Low Orbit: Verse', 120], ['Low Orbit: Chorus', 152], ['Low Orbit: Bridge', 184], ['Low Orbit: Last Chorus', 200], ['END', 232],
+  ],
+  songLength: 344,
+};
+
+function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 4, log = false, cues = DEMO_SET.cues, songLength = DEMO_SET.songLength } = {}) {
   const song = {
     playing: false,
     time: 0,
@@ -17,9 +28,8 @@ function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 
     loop: false,
     loopStart: 0,
     loopLength: 16,
-    // name, beat — deliberately not in time order, like Live can return them
-    cues: [['Intro', 0], ['Verse 1', 16], ['Chorus', 48], ['Verse 2', 80], ['Bridge', 112], ['Outro', 128]],
-    songLength: 144,
+    cues, // [name, beat]
+    songLength,
     pendingJump: null, // { to, at }
     jumps: [], // history: { to, at } for tests
   };
@@ -109,5 +119,5 @@ function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 
 module.exports = { createFakeLive };
 
 if (require.main === module) {
-  createFakeLive({ log: true }).then(() => console.log('Fake Live listening on UDP 11000 (6 sections, 120 BPM, 1 bar quantization)'));
+  createFakeLive({ log: true }).then(() => console.log('Fake Live listening on UDP 11000 (3 songs, 120 BPM, 1 bar quantization)'));
 }

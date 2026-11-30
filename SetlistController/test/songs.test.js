@@ -1,0 +1,80 @@
+// Song parsing, setlist editing, and end-of-song behaviour against the fake Live.
+
+const test = require('node:test');
+const assert = require('node:assert');
+const { parseSongs, orderSongs, editSetlist } = require('../src/songs');
+const { LiveBridge } = require('../src/live');
+const { createFakeLive } = require('../sim/fake-live');
+
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+async function until(fn, ms = 15000) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) { if (fn()) return; await wait(10); }
+  throw new Error('timed out');
+}
+const secs = (names) => names.map((name, i) => ({ name, start: i * 16, end: (i + 1) * 16 }));
+
+test('parseSongs groups locators into songs', () => {
+  const sections = secs(['A: Intro', 'Verse', 'A: Chorus', 'END', 'Loose', 'B: Intro', 'B: END', 'A: Intro']);
+  const songs = parseSongs(sections);
+  assert.deepStrictEqual(songs.map((s) => [s.id, s.sections, s.start, s.end]), [
+    ['A', [0, 1, 2], 0, 48],
+    ['Loose', [4], 64, 80],
+    ['B', [5], 80, 96],
+    ['A (2)', [7], 112, 128],
+  ]);
+  assert.deepStrictEqual(sections.map((s) => s.label), ['Intro', 'Verse', 'Chorus', 'End', 'Loose', 'Intro', 'End', 'Intro']);
+});
+
+test('orderSongs follows the setlist and appends new songs', () => {
+  const songs = parseSongs(secs(['A: x', 'B: x', 'C: x']));
+  const doc = { songs: [{ id: 'C', notes: 'capo 2', after: 'next' }, { id: 'Gone', notes: 'keep me' }, { id: 'A', skip: true }] };
+  const out = orderSongs(songs, doc);
+  assert.deepStrictEqual(out.map((s) => [s.id, s.skip, s.after, s.notes]), [
+    ['C', false, 'next', 'capo 2'], ['A', true, 'stop', ''], ['B', false, 'stop', ''],
+  ]);
+  const edited = editSetlist(doc, out, (list) => list.splice(0, 0, ...list.splice(2, 1)));
+  assert.deepStrictEqual(edited.songs.map((e) => e.id), ['B', 'C', 'A', 'Gone']);
+});
+
+test('end of song against fake Live', async (t) => {
+  const live = await createFakeLive({ port: 12100, replyPort: 12101, tempo: 960 });
+  const bridge = new LiveBridge({ port: 12100, listenPort: 12101 });
+  await bridge.start();
+  t.after(() => { bridge.stop(); live.close(); });
+  const s = bridge.state;
+  await until(() => s.connected && s.songs.length === 3);
+  assert.deepStrictEqual(s.songs.map((x) => x.title), ['Glass Harbor', 'Low Orbit', 'Paper Lanterns']);
+
+  await t.test('after "stop": stops at the END marker and parks on the next song', async () => {
+    bridge.command({ type: 'playSong', id: 'Glass Harbor' });
+    bridge.command({ type: 'continue' });
+    await until(() => s.playing && s.time > 70);
+    await until(() => !live.song.playing);
+    assert.ok(live.song.time > 94 && live.song.time <= 96, `stopped at ${live.song.time}`);
+    await until(() => live.song.time === 104);
+    await until(() => s.songs[s.currentSong]?.title === 'Low Orbit');
+  });
+
+  await t.test('after "next": segues into the next setlist song on the downbeat', async () => {
+    bridge.command({ type: 'moveSong', id: 'Paper Lanterns', to: 1 }); // Glass Harbor → Paper Lanterns
+    bridge.command({ type: 'updateSong', id: 'Glass Harbor', after: 'next' });
+    assert.deepStrictEqual(s.songs.map((x) => x.title), ['Glass Harbor', 'Paper Lanterns', 'Low Orbit']);
+    bridge.command({ type: 'restartSong' }); // stopped at Low Orbit start → back to previous: Paper Lanterns
+    await until(() => live.song.time === 240);
+    bridge.command({ type: 'playSong', id: 'Glass Harbor' });
+    await until(() => live.song.time === 0);
+    live.song.jumps.length = 0;
+    bridge.command({ type: 'continue' });
+    await until(() => live.song.jumps.length === 1);
+    assert.deepStrictEqual(live.song.jumps[0], { to: 240, at: 96 });
+    assert.ok(live.song.playing);
+  });
+
+  await t.test('next song while playing is queued for the end of the section', async () => {
+    await until(() => s.time > 260 && s.time < 280); // Paper Lanterns: Verse (256–288)
+    bridge.command({ type: 'nextSong' });            // → Low Orbit
+    await until(() => live.song.jumps.length === 2);
+    assert.deepStrictEqual(live.song.jumps[1], { to: 104, at: 288 });
+  });
+});

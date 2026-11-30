@@ -15,6 +15,25 @@ const bridge = new LiveBridge({
 });
 
 const page = path.join(__dirname, '..', 'public', 'index.html');
+
+// Song order, notes, skip and end-of-song options live in this file.
+const setlistFile = path.resolve(process.env.SETLIST_FILE || path.join(__dirname, '..', 'setlist.json'));
+try {
+  bridge.loadSetlist(JSON.parse(fs.readFileSync(setlistFile, 'utf8')));
+} catch (err) {
+  if (err.code !== 'ENOENT') console.error(`Could not read ${setlistFile}: ${err.message}`);
+}
+let saveTimer = null;
+bridge.on('setlist', (doc) => {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    const tmp = `${setlistFile}.tmp`;
+    fs.writeFile(tmp, JSON.stringify(doc, null, 2) + '\n', (err) => {
+      if (err) return console.error(`Could not save setlist: ${err.message}`);
+      fs.rename(tmp, setlistFile, (e) => e && console.error(`Could not save setlist: ${e.message}`));
+    });
+  }, 300);
+});
 const clients = new Set();
 let pending = false;
 
@@ -64,6 +83,7 @@ const server = http.createServer((req, res) => {
 bridge.start().then(() => {
   server.listen(HTTP_PORT, '0.0.0.0', () => {
     console.log(`Talking to AbletonOSC at ${bridge.host}:${bridge.port} (listening on ${bridge.listenPort})`);
+    console.log(`Setlist file: ${setlistFile}`);
     console.log(`Open the controller:\n  http://localhost:${HTTP_PORT}`);
     for (const list of Object.values(os.networkInterfaces())) {
       for (const a of list || []) if (a.family === 'IPv4' && !a.internal) console.log(`  http://${a.address}:${HTTP_PORT}`);

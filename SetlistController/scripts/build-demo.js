@@ -76,6 +76,9 @@ const { LiveBridge } = require('./live');
 const { createFakeLive } = require('../sim/fake-live');
 const bridge = new LiveBridge();
 let fake;
+// The demo keeps the setlist in this browser instead of setlist.json.
+try { const saved = localStorage.getItem('demo-setlist'); if (saved) bridge.loadSetlist(JSON.parse(saved)); } catch {}
+bridge.on('setlist', (doc) => { try { localStorage.setItem('demo-setlist', JSON.stringify(doc)); } catch {} });
 const ready = createFakeLive({ tempo: 120 }).then((f) => { fake = f; return bridge.start(); });
 
 window.SETLIST_TRANSPORT = {
@@ -103,7 +106,7 @@ ready.then(() => {
 `;
 
 const simPanel = `
-  <section class="panel sim">
+  <section class="card sim">
     <div class="simhead"><b>Simulated Live</b><span>Running in your browser. On your Mac, this talks to Ableton instead.</span></div>
     <div class="simrow">
       <label for="simTempo">Tempo <b id="simTempoVal">120</b></label>
@@ -128,7 +131,7 @@ const simStyle = `
   .simhead span { color: var(--dim); font-size: 13px; }
   .simrow { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px 12px; align-items: center; font-size: 14px; }
   .simrow input[type=range] { width: 100%; accent-color: var(--play); }
-  .simrow select { font: inherit; font-size: 16px; color: var(--text); background: #25282c; border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
+  .simrow select { font: inherit; font-size: 16px; color: var(--text); background: var(--raise); border: 1px solid var(--line); border-radius: 10px; padding: 8px; }
 `;
 
 const out = `<title>Setlist Controller</title>
@@ -136,10 +139,11 @@ const out = `<title>Setlist Controller</title>
 <style>${style}${simStyle}
   html, body { background: var(--bg); }
 </style>
-${main.replace('</main>', `${simPanel}\n</main>`)}
+${main.replace('<!-- demo-slot -->', simPanel)}
 <script>
 {
 ${shims}
+${mod('./songs', 'src/songs.js')}
 ${mod('./live', 'src/live.js')}
 define('../src/live', function (module, exports, require) { module.exports = require('./live'); });
 ${mod('../sim/fake-live', 'sim/fake-live.js')}

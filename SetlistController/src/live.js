@@ -5,6 +5,7 @@
 const dgram = require('dgram');
 const EventEmitter = require('events');
 const osc = require('./osc');
+const { parseSongs, orderSongs, editSetlist } = require('./songs');
 
 // Song.clip_trigger_quantization enum -> length in bars or beats (quarter notes).
 const QUANT = [
@@ -35,6 +36,8 @@ class LiveBridge extends EventEmitter {
     this.lastReply = 0;
     this.timers = [];
     this.rawCues = '';
+    this.setlist = { songs: [] };
+    this.endHandled = null; // song id whose end has already been acted on
     this.state = {
       connected: false,
       playing: false,
@@ -46,8 +49,11 @@ class LiveBridge extends EventEmitter {
       quantName: '1 Bar',
       songLength: 0,
       loop: { on: false, start: 0, length: 0 },
-      sections: [], // { name, start, end, cue } sorted by start; cue = AbletonOSC cue index
+      sections: [], // { name, label, songId, start, end, cue } sorted by start; cue = AbletonOSC cue index
       current: -1,
+      songs: [], // setlist order: { id, title, start, end, sections: [index], notes, skip, after }
+      currentSong: -1,
+      nextSong: -1,
       queued: null, // { index, keepLoop }
       lastAction: null,
       warning: null,
@@ -100,6 +106,7 @@ class LiveBridge extends EventEmitter {
         s.time = v;
         this._updateCurrent();
         this._checkQueue();
+        this._checkSongEnd();
         break;
       case GET('is_playing'): s.playing = !!v; break;
       case GET('tempo'): s.tempo = v; break;
@@ -153,7 +160,24 @@ class LiveBridge extends EventEmitter {
       return { ...c, end };
     });
     if (s.queued && s.queued.index >= s.sections.length) s.queued = null;
+    this._buildSongs();
+  }
+
+  _buildSongs() {
+    this.state.songs = orderSongs(parseSongs(this.state.sections), this.setlist);
     this._updateCurrent();
+  }
+
+  loadSetlist(doc) {
+    this.setlist = doc && Array.isArray(doc.songs) ? doc : { songs: [] };
+    this._buildSongs();
+    this._changed();
+  }
+
+  _editSetlist(fn) {
+    this.setlist = editSetlist(this.setlist, this.state.songs, fn);
+    this._buildSongs();
+    this.emit('setlist', this.setlist);
   }
 
   _updateCurrent() {
@@ -161,6 +185,67 @@ class LiveBridge extends EventEmitter {
     let cur = -1;
     for (let i = 0; i < sections.length; i++) if (time >= sections[i].start - 1e-6) cur = i;
     this.state.current = cur;
+
+    const s = this.state;
+    const sec = s.sections[cur];
+    s.currentSong = sec && sec.songId ? s.songs.findIndex((x) => x.id === sec.songId) : -1;
+    const song = s.songs[s.currentSong];
+    if (!song || song.id !== this.endHandled) this.endHandled = null;
+
+    // Next song: the next non-skipped one in setlist order. Between songs, the
+    // nearest one ahead in the arrangement.
+    s.nextSong = -1;
+    if (song) {
+      for (let j = s.currentSong + 1; j < s.songs.length; j++) if (!s.songs[j].skip) { s.nextSong = j; break; }
+    } else {
+      let best = Infinity;
+      s.songs.forEach((x, j) => { if (!x.skip && x.start >= s.time - 1e-6 && x.start < best) { best = x.start; s.nextSong = j; } });
+      if (s.nextSong < 0) s.nextSong = s.songs.findIndex((x) => !x.skip);
+    }
+  }
+
+  // ---- end of song ------------------------------------------------------
+  // after: 'next'  queue the next setlist song so it lands on this song's end
+  // after: 'stop'  stop at the end, then park the playhead on the next song
+
+  _checkSongEnd() {
+    const s = this.state;
+    const song = s.songs[s.currentSong];
+    if (!s.playing || !song || this.endHandled === song.id || s.queued) return;
+    const loopEnd = s.loop.start + s.loop.length;
+    if (s.loop.on && s.time >= s.loop.start && s.time < loopEnd) return; // vamping: never end the song
+    const next = s.songs[s.nextSong];
+    if (song.after === 'next' && next) {
+      if (s.current !== song.sections[song.sections.length - 1]) return;
+      this.endHandled = song.id;
+      s.queued = { index: next.sections[0], keepLoop: false };
+      this._action(`Segue → ${next.title}`);
+      this._checkQueue();
+    } else if (s.time >= song.end - (0.08 * s.tempo) / 60) {
+      // ~80 ms early so nothing of the next song is heard
+      this.endHandled = song.id;
+      this.send('/live/song/stop_playing');
+      s.playing = false;
+      if (next) setTimeout(() => this.send('/live/song/cue_point/jump', [s.sections[next.sections[0]].cue]), 250);
+      this._action(next ? `${song.title} ended · ready: ${next.title}` : `${song.title} ended · end of set`);
+    }
+  }
+
+  _goToSong(i) {
+    const s = this.state;
+    const song = s.songs[i];
+    if (!song) throw new Error('No such song');
+    const sec = s.sections[song.sections[0]];
+    if (s.playing) {
+      s.queued = { index: song.sections[0], keepLoop: false };
+      this._action(`Queued ${song.title}`);
+      this._checkQueue();
+    } else {
+      if (s.loop.on) this._setLoop(false);
+      this.send('/live/song/cue_point/jump', [sec.cue]);
+      this.endHandled = null;
+      this._action(`Ready: ${song.title}`);
+    }
   }
 
   // ---- queue scheduler --------------------------------------------------
@@ -212,6 +297,11 @@ class LiveBridge extends EventEmitter {
     const sec = s.sections[cmd.index];
     const needsSection = ['jump', 'queue', 'loop'].includes(cmd.type);
     if (needsSection && !sec) throw new Error(`No section at index ${cmd.index}`);
+    const songIdx = (id) => {
+      const i = s.songs.findIndex((x) => x.id === id);
+      if (i < 0) throw new Error(`No song "${id}"`);
+      return i;
+    };
 
     switch (cmd.type) {
       case 'play': this.send('/live/song/start_playing'); this._action('Play'); break;
@@ -246,6 +336,45 @@ class LiveBridge extends EventEmitter {
         this._setLoop(false);
         this._action('Loop released');
         break;
+      case 'playSong':
+        this._goToSong(songIdx(cmd.id));
+        break;
+      case 'nextSong':
+        if (s.nextSong < 0) throw new Error('No next song');
+        this._goToSong(s.nextSong);
+        break;
+      case 'restartSong': {
+        // Stopped at a song's start: step back to the previous setlist song.
+        const song = s.songs[s.currentSong];
+        if (song && (s.playing || s.time - song.start > 0.5)) {
+          s.queued = null;
+          if (s.loop.on) this._setLoop(false);
+          this.send('/live/song/cue_point/jump', [s.sections[song.sections[0]].cue]);
+          this._action(`Restart ${song.title}`);
+        } else {
+          let j = (song ? s.currentSong : s.nextSong) - 1;
+          while (j >= 0 && s.songs[j].skip) j--;
+          if (j < 0) throw new Error('Already at the first song');
+          this._goToSong(j);
+        }
+        break;
+      }
+      case 'updateSong': {
+        const i = songIdx(cmd.id);
+        this._editSetlist((list) => {
+          const e = list[i];
+          if (typeof cmd.notes === 'string') e.notes = cmd.notes.slice(0, 2000);
+          if (typeof cmd.skip === 'boolean') e.skip = cmd.skip;
+          if (cmd.after === 'stop' || cmd.after === 'next') e.after = cmd.after;
+        });
+        break;
+      }
+      case 'moveSong': {
+        const i = songIdx(cmd.id);
+        const to = Math.max(0, Math.min(s.songs.length - 1, Number(cmd.to)));
+        this._editSetlist((list) => list.splice(to, 0, ...list.splice(i, 1)));
+        break;
+      }
       case 'refresh':
         this.rawCues = '';
         this.send(GET('cue_points'));
