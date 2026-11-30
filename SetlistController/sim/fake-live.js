@@ -75,6 +75,7 @@ function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 
     cuesPlayed: [], // { at, words: [pitch…] } cue clips that started
     master: { name: 'Master', volume: 0.85, panning: 0 },
     playingClips: {}, // track index -> clip name
+    playingSlots: {}, // track index -> { slot, at }: the clip is audible from beat `at`
     backToArranger: false,
     events: [], // what the bridge asked for, for tests
     jumps: [], // history: { to, at } for tests
@@ -178,6 +179,11 @@ function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 
         song.pendingClips[args[0]] = { slot: args[1], at: song.playing ? (Math.floor(song.time / bar + 1e-9) + 1) * bar : song.time };
         continue;
       }
+      if (address === '/live/track/get/playing_slot_index') {
+        const p = song.playingSlots[args[0]];
+        reply(address, [args[0], p && song.playing && song.time >= p.at - 1e-9 ? p.slot : -1]);
+        continue;
+      }
       if (address === '/live/track/get/output_meter_level') {
         const t = trackOf(args[0]);
         if (t) reply(address, [args[0], osc.f(meterOf(args[0]))]);
@@ -189,7 +195,7 @@ function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 
         const t = trackOf(args[0]);
         if (!t || (args[0] === 'master' && !(prop in t))) continue; // the master has no mute/solo/color
         if (verb === 'get') reply(address, [args[0], prop === 'volume' || prop === 'panning' ? osc.f(t[prop]) : t[prop]]);
-        else if (verb === 'set') { setTrack(args[0], prop, prop === 'mute' || prop === 'solo' ? (args[1] ? 1 : 0) : args[1]); song.events.push(['track', t.name, prop, args[1]]); }
+        else if (verb === 'set') { setTrack(args[0], prop, prop === 'mute' || prop === 'solo' ? (args[1] ? 1 : 0) : args[1]); song.events.push(['track', t.name, prop, args[1], song.time]); }
         else song.listening.add(`${args[0]}:${prop}`);
         continue;
       }
@@ -208,7 +214,7 @@ function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 
         case '/live/song/continue_playing': if (!song.playing && song.stopPos !== null) song.time = song.stopPos; song.stopPos = null; song.playing = true; break;
         case '/live/song/stop_playing':
           if (song.playing) { song.stopPos = song.time; song.time = song.marker; }
-          song.playing = false; song.pendingJump = null; song.playingClips = {}; break;
+          song.playing = false; song.pendingJump = null; song.playingClips = {}; song.playingSlots = {}; break;
         case '/live/song/set/loop': song.loop = !!v; break;
         case '/live/song/set/tempo': song.tempo = v; song.events.push(['tempo', v]); break;
         case '/live/song/set/signature_numerator': song.sigNum = v; song.events.push(['sigNum', v]); break;
@@ -221,14 +227,18 @@ function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 
           const [track, slot] = args;
           if (!song.tracks[track] || !song.tracks[track].clips[slot]) break;
           song.playingClips[track] = song.tracks[track].clips[slot];
+          // Live's launch quantization (1 bar): while running, the clip is heard from the next bar line.
+          // Clips launched together with the one that started the transport start with it.
+          { const bar = barBeats(); const fresh = !song.playing || Date.now() - (song.firedStartAt || 0) < 60; song.playingSlots[track] = { slot, at: fresh ? (song.playing ? song.time : song.marker) : (Math.floor(song.time / bar + 1e-9) + 1) * bar }; }
           song.backToArranger = true;
           song.events.push(['fire', song.tracks[track].clips[slot]]);
-          if (!song.playing) { song.time = song.marker; song.stopPos = null; song.playing = true; }
+          if (!song.playing) { song.time = song.marker; song.stopPos = null; song.playing = true; song.firedStartAt = Date.now(); }
           break;
         }
         case '/live/track/stop_all_clips':
           song.events.push(['stopClips', song.tracks[v] ? song.tracks[v].name : v]);
           delete song.playingClips[v];
+          delete song.playingSlots[v];
           break;
         case '/live/song/set/loop_start': song.loopStart = v; break;
         case '/live/song/set/loop_length': song.loopLength = v; break;

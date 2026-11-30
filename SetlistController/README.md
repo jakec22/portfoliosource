@@ -136,6 +136,7 @@ The gear menu shows a ✓ or ✗ for the locator, the Click track (with the mete
 - **Play:** the app sets Live's tempo and time signature, moves to the Click & Pad locator, and launches the meter's click clip and the key's pad clip together (or turns on Live's metronome if there's no click clip). Launching the clips starts the transport.
 - **Stop, or moving on to a Live song:** the click and pad clips stop, the Click and Pads tracks go back to the arrangement, the metronome goes back to how it was, and Live's tempo and time signature are restored. It also asks Live to re-enable tempo automation, so the next song plays at its own tempo.
 - **Pad fades:** the pad fades in when it starts and fades out when it stops. The app moves the Pads track's own fader in Live, then puts it back to your level.
+  - The fade-in starts when Live reports the pad clip is actually playing. If Live is already running, a launched clip waits for the next bar line, so no fade time is lost waiting for that bar.
   - On Stop, the click stops at once while the pad fades out. Live keeps running until the fade ends, then stops.
   - Moving to a Live song fades the pad out first, then sets the song up.
   - A key change between click & pad songs dips the old pad out (up to 2 s), launches the new one on the next bar and fades it in.

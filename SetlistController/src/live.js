@@ -265,6 +265,9 @@ class LiveBridge extends EventEmitter {
         if (args[0] === 'master') this.masterMeter = Math.max(0, Math.min(1, Number(args[1]) || 0));
         else if (typeof args[0] === 'number') this.meters[args[0]] = Math.max(0, Math.min(1, Number(args[1]) || 0));
         return; // no state change: sent separately as 'meters'
+      case '/live/track/get/playing_slot_index':
+        if (args[0] === s.padRig.track) this.padPlayingSlot = args[1];
+        return;
       case '/live/track/get/volume':
       case '/live/track/get/panning':
       case '/live/track/get/mute':
@@ -786,7 +789,7 @@ class LiveBridge extends EventEmitter {
       if (c !== null) this.send('/live/clip_slot/fire', [s.padRig.clickTrack, c]);
       if (p !== null) this.send('/live/clip_slot/fire', [s.padRig.track, p]);
       this.padKey = p !== null ? keyRoot(cur.key) : null;
-      if (p !== null && fading) this._rampPads(0, this.padHome, s.padFade.in);
+      if (p !== null && fading) this._whenPadStarts(p, () => this._rampPads(0, this.padHome, s.padFade.in));
       if (c === null && p === null) this.send('/live/song/start_playing');
       setTimeout(() => { if (s.pad && s.pad.playing && !this.liveRunning) this.send('/live/song/start_playing'); }, 300);
     }, 120);
@@ -833,6 +836,24 @@ class LiveBridge extends EventEmitter {
   }
 
   // Move the Pads fader from one level to another over `seconds` (20 steps a second).
+  // A pad clip launched while Live is running waits for the next bar line. Run
+  // go() (the fade-in) once Live says that clip is actually playing, so none
+  // of the fade is spent in silence. If Live doesn't say, go after a bar.
+  _whenPadStarts(slot, go) {
+    const s = this.state;
+    const track = s.padRig.track, key = this.padKey;
+    clearInterval(this.padWaitTimer);
+    this.padPlayingSlot = null;
+    const giveUp = Date.now() + (this.barBeats() * 60000) / (s.tempo || 120) + 700;
+    const tick = () => {
+      if (this.padKey !== key || !(s.pad && s.pad.playing) || this.padFading) { clearInterval(this.padWaitTimer); this.padWaitTimer = null; return; }
+      if (this.padPlayingSlot === slot || Date.now() > giveUp) { clearInterval(this.padWaitTimer); this.padWaitTimer = null; go(); return; }
+      this.send('/live/track/get/playing_slot_index', [track]);
+    };
+    this.padWaitTimer = setInterval(tick, 40);
+    tick();
+  }
+
   _rampPads(from, to, seconds, done) {
     clearInterval(this.padRampTimer);
     this.padRampTimer = null;
@@ -869,10 +890,7 @@ class LiveBridge extends EventEmitter {
       this.send('/live/clip_slot/fire', [track, slot]);
       this.padKey = key;
       if (!fadeIn) { this._setPadVol(this.padHome); return; }
-      // The new clip starts on the next bar line: fade in from there.
-      const bar = this.barBeats();
-      const wait = Math.max(0, ((Math.ceil(s.time / bar + 1e-6) * bar - s.time) * 60000) / s.tempo);
-      setTimeout(() => { if (this.padKey === key && s.pad && s.pad.playing) this._rampPads(0, this.padHome, fadeIn); }, wait + 30);
+      this._whenPadStarts(slot, () => this._rampPads(0, this.padHome, fadeIn));
     };
     if (this.padKey && fadeOut) this._rampPads(this.lastPadVol === null ? this._padTrackVol() : this.lastPadVol, 0, fadeOut, launch);
     else launch();
@@ -883,6 +901,8 @@ class LiveBridge extends EventEmitter {
     const s = this.state;
     if (!(s.padFade.out > 0) || s.padRig.track === null || this.padKey === null) { after(); return; }
     if (this.padHome === null) this.padHome = this._padTrackVol();
+    clearInterval(this.padWaitTimer); // a fade-in still waiting for its bar line won't start
+    this.padWaitTimer = null;
     const from = this.padRampTimer && this.lastPadVol !== null ? this.lastPadVol : this._padTrackVol();
     if (s.padRig.clickTrack !== null) this.send('/live/track/stop_all_clips', [s.padRig.clickTrack]);
     this.send('/live/song/set/metronome', [0]);

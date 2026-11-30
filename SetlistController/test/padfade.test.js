@@ -102,6 +102,9 @@ test('pad fades', async (t) => {
     const zero = e.findIndex((x) => x[0] === 'track' && x[1] === 'Pads' && Math.abs(x[3]) < 1e-6);
     assert.ok(zero >= 0 && zero < fire, 'down to silent before the new pad is launched');
     assert.strictEqual(v[v.length - 1], 0.85, 'back up to the level after');
+    const heardFrom = live.song.playingSlots[1].at;
+    const firstUp = e.slice(fire).find((x) => x[0] === 'track' && x[1] === 'Pads' && x[2] === 'volume' && x[3] > 1e-6);
+    assert.ok(firstUp[4] >= heardFrom - 0.05, `the fade starts when the new pad is heard (beat ${heardFrom}), not when it's launched (rose at ${firstUp[4].toFixed(2)})`);
     bridge.command({ type: 'setPadFade', in: 0, out: 0 });
     bridge.command({ type: 'stop' });
     await until(() => !live.song.playing);
