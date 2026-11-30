@@ -5,7 +5,7 @@
 const dgram = require('dgram');
 const EventEmitter = require('events');
 const osc = require('./osc');
-const { parseSongs, orderSongs, editSetlist, normalizeDoc, activeSetlist } = require('./songs');
+const { parseSongs, orderSongs, editSetlist, normalizeDoc, activeSetlist, setlistFromPlan } = require('./songs');
 
 // Song.clip_trigger_quantization enum -> length in bars or beats (quarter notes).
 const QUANT = [
@@ -57,6 +57,7 @@ class LiveBridge extends EventEmitter {
       activeSetlist: 'Main',
       targetEnd: null, // 'HH:MM' the active setlist should finish by
       setStartedAt: null, // wall-clock ms of the first Play of the set
+      plan: null, // the active setlist's Planning Center plan: { title, dates, dividers, missing }
       currentSong: -1,
       nextSong: -1,
       queued: null, // { index, keepLoop }
@@ -189,6 +190,8 @@ class LiveBridge extends EventEmitter {
     s.setlists = this.setlist.setlists.map((x) => x.name);
     s.activeSetlist = activeSetlist(this.setlist).name;
     s.targetEnd = activeSetlist(this.setlist).targetEnd;
+    const plan = activeSetlist(this.setlist).plan;
+    s.plan = plan ? { serviceTypeId: plan.serviceTypeId, planId: plan.planId, title: plan.title, dates: plan.dates, dividers: plan.dividers, missing: plan.missing } : null;
     this._updateCurrent();
   }
 
@@ -202,6 +205,32 @@ class LiveBridge extends EventEmitter {
     this.setlist = editSetlist(this.setlist, this.state.songs, fn);
     this._buildSongs();
     this.emit('setlist', this.setlist);
+  }
+
+  // Planning Center import. Creates a setlist named after the plan, or replaces
+  // the one already made from the same plan ("Update from Planning Center").
+  // Song matches are remembered so the next plan with the same song links itself.
+  importPlan({ plan, items, picks, name, liveSongs }) {
+    const fromSamePlan = this.setlist.setlists.find((x) => x.plan && x.plan.planId === String(plan.id));
+    let label = String(name || '').trim() || (fromSamePlan && fromSamePlan.name) || [plan.dates, plan.title].filter(Boolean).join(' · ') || `Plan ${plan.id}`;
+    label = label.slice(0, 60);
+    const taken = (n) => this.setlist.setlists.some((x) => x.name === n && x !== fromSamePlan);
+    for (let k = 2; taken(label); k++) label = `${label.replace(/ \(\d+\)$/, '')} (${k})`;
+    const list = setlistFromPlan(label, plan, items, picks, liveSongs);
+    if (fromSamePlan) list.targetEnd = fromSamePlan.targetEnd;
+    this._editDoc((doc) => {
+      for (const it of items) {
+        if (it.type !== 'song' || !it.songId || !(it.id in picks)) continue;
+        if (picks[it.id]) doc.pcoLinks[it.songId] = picks[it.id];
+        else delete doc.pcoLinks[it.songId];
+      }
+      const i = doc.setlists.findIndex((x) => x.plan && x.plan.planId === String(plan.id));
+      if (i >= 0) doc.setlists[i] = list;
+      else doc.setlists.push(list);
+      doc.active = list.name;
+    });
+    const n = list.songs.filter((x) => !x.skip).length;
+    this._action(`Loaded ${list.name} from Planning Center (${n} song${n === 1 ? '' : 's'})`);
   }
 
   // Changes to the document itself (which setlist, names, notes, target time).

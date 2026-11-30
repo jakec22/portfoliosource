@@ -44,6 +44,29 @@ Tap the setlist name at the top of the Setlist view to switch setlists, make a n
 
 These settings are saved to `setlist.json` next to the code. Set `SETLIST_FILE` to keep a different file per show. The link is the song title, so renaming a song in Live creates a new setlist entry at the end of the list. The old entry's notes stay in the file, and renaming it back brings them back.
 
+### Planning Center
+
+Load a Planning Center Services plan as a setlist. This is **read-only**: the app only reads plans and never changes anything in Services or Services LIVE.
+
+**One-time setup on the Mac:**
+1. In Terminal, in the `SetlistController` folder, run `npm run pco-setup`.
+2. Follow its prompt. It sends you to https://api.planningcenteronline.com/oauth/applications to create a **Personal Access Token**. Paste the Application ID and Secret.
+3. It checks the token works, then saves it to `pco.json`. Only you can read that file and git never commits it, so the token stays on this Mac. You can use the `PCO_APP_ID` and `PCO_SECRET` environment variables instead.
+4. Restart `npm start`.
+
+**Loading a plan:** tap the setlist name, choose **Load from Planning Center**, pick the service type, then the plan, then check the song matches.
+- Songs are matched to your Live songs by title. The matching ignores capitals, punctuation, a leading "The" and anything in brackets, so "Low Orbit (Acoustic)" finds "Low Orbit".
+- Fix any wrong match with the dropdown, or choose "Not in my Live set". Matches you set by hand are remembered, so next week's plan links those songs automatically.
+- **Create setlist** makes a setlist named after the plan:
+  - Plan songs come first, in plan order. Live songs that aren't in the plan are added at the end, skipped.
+  - Non-song items (headers, welcome, announcements, sermon) show as dividers above the song they come before.
+  - Plan songs that aren't in your Live set show in orange.
+  - Each song's key and plan notes show in the setlist and on stage.
+  - The Performance view's "Next" line mentions items such as "Announcements →".
+- If the plan changes, open the setlist menu and choose **Update from Planning Center**. That setlist is rebuilt from the current plan and keeps its must-end-by time.
+
+To try it without a token, run `PCO_FAKE=1 npm start`, which uses built-in sample plans.
+
 ### On stage
 
 There are two views. Switch between them at the top left:
@@ -133,6 +156,8 @@ The tests run the real bridge against the simulator over UDP. They check that qu
 `index` is the section's position in `state.sections`, which is sorted by time.
 
 ## Troubleshooting
+
+- **Planning Center:** if a load fails, the panel shows why: no internet, the token was rejected (run `npm run pco-setup` again), or no access to that service type.
 
 - **Play starts from Live's insert marker**, like the spacebar in Live, not from wherever you last stopped. Restart, Back, picking a song while stopped, and the automatic setup of the next song all move the insert marker, so Play starts where the page shows.
 

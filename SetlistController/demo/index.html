@@ -179,6 +179,35 @@
   .row2 button.danger { color: var(--stop); }
   .row2 button.danger.armed { background: var(--stop); color: #200405; }
 
+  /* Planning Center */
+  .divider { list-style: none; display: flex; align-items: baseline; gap: 10px; padding: 14px var(--gut-r) 6px calc(var(--gut) + 2.2em + 12px); font-size: 13px; color: var(--dim); border-bottom: 1px solid var(--line); }
+  .divider b { font-weight: 650; color: var(--dim); }
+  .divider.header b { color: var(--text); font-size: 14px; }
+  .divider .d { margin-left: auto; font-variant-numeric: tabular-nums; }
+  .divider.missing b { color: var(--queue); }
+  .plan-badge { font-size: 12px; color: var(--dim); }
+  .keytag { display: inline-block; margin-left: 8px; padding: 1px 7px; border-radius: 6px; background: var(--raise); color: var(--text); font-size: 0.85em; }
+  .pco { width: min(620px, calc(100vw - 32px)); }
+  .pco .bar2 { display: flex; align-items: center; gap: 10px; padding: 14px 16px; border-bottom: 1px solid var(--line); }
+  .pco .bar2 b { flex: 1; font-size: 17px; }
+  .pco .bar2 button { color: var(--accent); font-weight: 650; padding: 4px 2px; }
+  .pco .body { overflow-y: auto; padding: 6px; }
+  .pco .pick { display: flex; align-items: baseline; gap: 10px; width: 100%; padding: 13px 12px; border-radius: 9px; text-align: left; font-size: 16px; }
+  .pco .pick:hover { background: var(--raise); }
+  .pco .pick small { margin-left: auto; color: var(--dim); font-size: 13px; }
+  .pco .it { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 4px 12px; align-items: center; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+  .pco .it.nonsong { display: block; color: var(--dim); font-size: 14px; padding: 8px 12px; }
+  .pco .it .t { font-weight: 600; overflow-wrap: anywhere; }
+  .pco .it .how { grid-column: 1 / -1; font-size: 12px; color: var(--dim); }
+  .pco .it .how.none { color: var(--queue); }
+  .pco .it select { width: 100%; font-size: 16px; background: var(--bg); border: 1px solid var(--line); border-radius: 9px; padding: 8px; }
+  .pco .foot { display: flex; gap: 8px; align-items: center; padding: 12px 16px; border-top: 1px solid var(--line); }
+  .pco .foot input { flex: 1; font-size: 16px; background: var(--bg); border: 1px solid var(--line); border-radius: 9px; padding: 9px 10px; }
+  .pco .foot button { background: var(--accent); color: #04140b; border-radius: 9px; padding: 10px 14px; font-weight: 700; white-space: nowrap; }
+  .pco .msg { padding: 18px 16px; color: var(--dim); }
+  .pco .msg.err { color: #ffb3b3; }
+  .pco code { background: var(--raise); padding: 1px 6px; border-radius: 5px; color: var(--text); }
+
   @media (max-width: 420px) { .now-clock { display: none; } }
   @media (max-width: 560px) {
     .hide-sm { display: none; }
@@ -268,12 +297,20 @@
     <div class="hint">Enter to go · ↑ ↓ to choose · Esc to close</div>
   </div>
 
+  <div class="search pco" id="pco" hidden role="dialog" aria-label="Load from Planning Center">
+    <div class="bar2"><button type="button" id="pcoBack" hidden>‹ Back</button><b id="pcoTitle">Planning Center</b><button type="button" id="pcoClose">Close</button></div>
+    <div class="body" id="pcoBody"></div>
+    <div class="foot" id="pcoFoot" hidden><input id="pcoName" maxlength="60" aria-label="Setlist name"><button type="button" id="pcoImport">Create setlist</button></div>
+  </div>
+
   <div class="menu sheet" id="sheet" hidden role="dialog" aria-label="Setlists">
     <h2>Setlists</h2>
     <div id="setlistOpts"></div>
     <hr>
     <form class="row2" id="setForm"><input id="setNameInput" placeholder="Name, e.g. Friday 45 min" maxlength="60" aria-label="Setlist name"><button type="submit">New copy</button></form>
     <div class="row2"><button type="button" id="renameBtn">Rename current</button><button type="button" class="danger" id="deleteBtn">Delete current</button></div>
+    <hr>
+    <div class="row2"><button type="button" id="pcoLoad">Load from Planning Center</button><button type="button" id="pcoUpdate" hidden>Update from Planning Center</button></div>
     <hr>
     <h2>This setlist must end by</h2>
     <div class="row2"><input type="time" id="targetInput" aria-label="Must end by"><button type="button" id="clearTarget">Clear</button></div>
@@ -443,28 +480,49 @@ function parseSongs(sections) {
 //   version: 2,
 //   active: 'Main',                       name of the setlist in use
 //   notes: { [songId]: 'Capo 2' },        stage notes, shared by every setlist
-//   setlists: [{ name, targetEnd: '21:30' | null, songs: [{ id, skip, after }] }]
+//   setlists: [{ name, targetEnd: '21:30' | null, songs: [{ id, skip, after }],
+//                plan? }]                 set when imported from Planning Center
+//   pcoLinks: { [pcoSongId]: liveSongId }  song matches you made by hand, reused
 // }
+// plan: { serviceTypeId, planId, title, dates,
+//         dividers: [{ title, type, length, before }]   non-song items, shown above
+//                                                       song `before` (null = at the end)
+//         missing:  [{ title, before }]                 plan songs not in the Live set
+//         info:     { [liveSongId]: { key, notes } } }  from the plan item
 // Version 1 files ({ songs: [{ id, notes, skip, after }] }) are converted on load.
 
 function normalizeDoc(doc) {
   if (doc && doc.version === 2 && Array.isArray(doc.setlists) && doc.setlists.length) {
-    const out = { version: 2, active: doc.active, notes: { ...(doc.notes || {}) }, setlists: doc.setlists.map(cleanSetlist) };
+    const out = { version: 2, active: doc.active, notes: { ...(doc.notes || {}) }, pcoLinks: { ...(doc.pcoLinks || {}) }, setlists: doc.setlists.map(cleanSetlist) };
     if (!out.setlists.some((x) => x.name === out.active)) out.active = out.setlists[0].name;
     return out;
   }
   const v1 = (doc && Array.isArray(doc.songs) && doc.songs) || [];
   const notes = {};
   for (const e of v1) if (e.notes) notes[e.id] = e.notes;
-  return { version: 2, active: 'Main', notes, setlists: [cleanSetlist({ name: 'Main', songs: v1 })] };
+  return { version: 2, active: 'Main', notes, pcoLinks: {}, setlists: [cleanSetlist({ name: 'Main', songs: v1 })] };
 }
 
+const str = (v, max = 200) => (v === null || v === undefined ? '' : String(v)).slice(0, max);
+
 function cleanSetlist(x) {
-  return {
+  const out = {
     name: String(x.name || 'Setlist').slice(0, 60),
     targetEnd: /^\d{2}:\d{2}$/.test(x.targetEnd || '') ? x.targetEnd : null,
     songs: (x.songs || []).filter((e) => e && typeof e.id === 'string').map((e) => ({ id: e.id, skip: !!e.skip, after: e.after === 'next' ? 'next' : 'stop' })),
   };
+  const p = x.plan;
+  if (p && typeof p === 'object') {
+    const info = {};
+    for (const [id, v] of Object.entries(p.info || {})) info[id] = { key: str(v && v.key, 20), notes: str(v && v.notes, 2000) };
+    out.plan = {
+      serviceTypeId: str(p.serviceTypeId, 40), planId: str(p.planId, 40), title: str(p.title), dates: str(p.dates),
+      dividers: (p.dividers || []).map((d) => ({ title: str(d.title), type: str(d.type, 20), length: Number(d.length) || 0, before: typeof d.before === 'string' ? d.before : null })),
+      missing: (p.missing || []).map((d) => ({ title: str(d.title), before: typeof d.before === 'string' ? d.before : null })),
+      info,
+    };
+  }
+  return out;
 }
 
 const activeSetlist = (doc) => doc.setlists.find((x) => x.name === doc.active) || doc.setlists[0];
@@ -476,7 +534,8 @@ function orderSongs(songs, doc) {
   const byId = new Map(songs.map((s) => [s.id, s]));
   const used = new Set();
   const out = [];
-  const withNotes = (s, e) => ({ ...s, ...DEFAULTS, ...e, id: s.id, notes: doc.notes[s.id] || '' });
+  const info = (list.plan && list.plan.info) || {};
+  const withNotes = (s, e) => ({ ...s, ...DEFAULTS, ...e, id: s.id, notes: doc.notes[s.id] || '', key: (info[s.id] && info[s.id].key) || '', planNotes: (info[s.id] && info[s.id].notes) || '' });
   for (const e of list.songs) {
     const s = byId.get(e.id);
     if (!s || used.has(e.id)) continue;
@@ -500,7 +559,63 @@ function editSetlist(doc, ordered, fn) {
   return { ...doc, setlists: doc.setlists.map((x) => (x === list ? { ...x, songs: [...entries, ...missing] } : x)) };
 }
 
-module.exports = { parseSongs, orderSongs, editSetlist, normalizeDoc, activeSetlist };
+// ---- Planning Center ---------------------------------------------------------
+
+// "Way Maker", "waymaker" and "Way Maker (Live)" all compare equal.
+const normTitle = (t) => String(t || '').toLowerCase().replace(/\([^)]*\)|\[[^\]]*\]/g, ' ').replace(/^\s*the\s+/, '').replace(/[^a-z0-9]+/g, '');
+
+// Best Live song for each plan song item: a link you made before, then the title.
+function suggestMatches(items, liveSongs, links = {}) {
+  const ids = new Set(liveSongs.map((s) => s.id));
+  const byTitle = new Map();
+  for (const s of liveSongs) if (!byTitle.has(normTitle(s.title))) byTitle.set(normTitle(s.title), s.id);
+  const out = {};
+  for (const it of items) {
+    if (it.type !== 'song') continue;
+    const linked = it.songId && links[it.songId];
+    if (linked && ids.has(linked)) out[it.id] = { liveId: linked, how: 'linked' };
+    else if (byTitle.has(normTitle(it.songTitle || it.title))) out[it.id] = { liveId: byTitle.get(normTitle(it.songTitle || it.title)), how: 'title' };
+    else out[it.id] = { liveId: null, how: 'none' };
+  }
+  return out;
+}
+
+// Builds a setlist from a plan. picks: { [itemId]: liveSongId | null }.
+// Plan songs come first in plan order; Live songs that aren't in the plan follow, skipped.
+function setlistFromPlan(name, plan, items, picks, liveSongs) {
+  const ids = new Set(liveSongs.map((s) => s.id));
+  const songs = [];
+  const used = new Set();
+  const info = {};
+  const pendingDividers = [];
+  const pendingMissing = [];
+  const dividers = [];
+  const missing = [];
+  const place = (before) => {
+    for (const d of pendingDividers.splice(0)) dividers.push({ ...d, before });
+    for (const m of pendingMissing.splice(0)) missing.push({ ...m, before });
+  };
+  for (const it of items) {
+    if (it.type !== 'song') {
+      pendingDividers.push({ title: it.title, type: it.type, length: it.length || 0 });
+      continue;
+    }
+    const liveId = picks[it.id];
+    if (!liveId || !ids.has(liveId) || used.has(liveId)) {
+      pendingMissing.push({ title: (it.songTitle || it.title) + (liveId && used.has(liveId) ? ' (repeat)' : '') });
+      continue;
+    }
+    place(liveId);
+    used.add(liveId);
+    songs.push({ id: liveId, skip: false, after: 'stop' });
+    info[liveId] = { key: it.key || '', notes: it.notes || '' };
+  }
+  place(null);
+  for (const s of liveSongs) if (!used.has(s.id)) songs.push({ id: s.id, skip: true, after: 'stop' });
+  return cleanSetlist({ name, songs, plan: { serviceTypeId: plan.serviceTypeId, planId: plan.id, title: plan.title, dates: plan.dates, dividers, missing, info } });
+}
+
+module.exports = { parseSongs, orderSongs, editSetlist, normalizeDoc, activeSetlist, normTitle, suggestMatches, setlistFromPlan };
 
 });
 define("./live", function (module, exports, require) {
@@ -511,7 +626,7 @@ define("./live", function (module, exports, require) {
 const dgram = require('dgram');
 const EventEmitter = require('events');
 const osc = require('./osc');
-const { parseSongs, orderSongs, editSetlist, normalizeDoc, activeSetlist } = require('./songs');
+const { parseSongs, orderSongs, editSetlist, normalizeDoc, activeSetlist, setlistFromPlan } = require('./songs');
 
 // Song.clip_trigger_quantization enum -> length in bars or beats (quarter notes).
 const QUANT = [
@@ -563,6 +678,7 @@ class LiveBridge extends EventEmitter {
       activeSetlist: 'Main',
       targetEnd: null, // 'HH:MM' the active setlist should finish by
       setStartedAt: null, // wall-clock ms of the first Play of the set
+      plan: null, // the active setlist's Planning Center plan: { title, dates, dividers, missing }
       currentSong: -1,
       nextSong: -1,
       queued: null, // { index, keepLoop }
@@ -695,6 +811,8 @@ class LiveBridge extends EventEmitter {
     s.setlists = this.setlist.setlists.map((x) => x.name);
     s.activeSetlist = activeSetlist(this.setlist).name;
     s.targetEnd = activeSetlist(this.setlist).targetEnd;
+    const plan = activeSetlist(this.setlist).plan;
+    s.plan = plan ? { serviceTypeId: plan.serviceTypeId, planId: plan.planId, title: plan.title, dates: plan.dates, dividers: plan.dividers, missing: plan.missing } : null;
     this._updateCurrent();
   }
 
@@ -708,6 +826,32 @@ class LiveBridge extends EventEmitter {
     this.setlist = editSetlist(this.setlist, this.state.songs, fn);
     this._buildSongs();
     this.emit('setlist', this.setlist);
+  }
+
+  // Planning Center import. Creates a setlist named after the plan, or replaces
+  // the one already made from the same plan ("Update from Planning Center").
+  // Song matches are remembered so the next plan with the same song links itself.
+  importPlan({ plan, items, picks, name, liveSongs }) {
+    const fromSamePlan = this.setlist.setlists.find((x) => x.plan && x.plan.planId === String(plan.id));
+    let label = String(name || '').trim() || (fromSamePlan && fromSamePlan.name) || [plan.dates, plan.title].filter(Boolean).join(' · ') || `Plan ${plan.id}`;
+    label = label.slice(0, 60);
+    const taken = (n) => this.setlist.setlists.some((x) => x.name === n && x !== fromSamePlan);
+    for (let k = 2; taken(label); k++) label = `${label.replace(/ \(\d+\)$/, '')} (${k})`;
+    const list = setlistFromPlan(label, plan, items, picks, liveSongs);
+    if (fromSamePlan) list.targetEnd = fromSamePlan.targetEnd;
+    this._editDoc((doc) => {
+      for (const it of items) {
+        if (it.type !== 'song' || !it.songId || !(it.id in picks)) continue;
+        if (picks[it.id]) doc.pcoLinks[it.songId] = picks[it.id];
+        else delete doc.pcoLinks[it.songId];
+      }
+      const i = doc.setlists.findIndex((x) => x.plan && x.plan.planId === String(plan.id));
+      if (i >= 0) doc.setlists[i] = list;
+      else doc.setlists.push(list);
+      doc.active = list.name;
+    });
+    const n = list.songs.filter((x) => !x.skip).length;
+    this._action(`Loaded ${list.name} from Planning Center (${n} song${n === 1 ? '' : 's'})`);
   }
 
   // Changes to the document itself (which setlist, names, notes, target time).
@@ -1052,6 +1196,236 @@ LiveBridge.API = 2;
 module.exports = { LiveBridge, QUANT };
 
 });
+define("./pco", function (module, exports, require) {
+// Planning Center Services client. Read-only: it only sends GET requests.
+// Auth: a Personal Access Token (app id + secret) sent as HTTP Basic.
+// Responses are JSON:API; this turns them into small plain objects.
+// `fetch` is passed in so tests and the demo can use sample data.
+
+const BASE = 'https://api.planningcenteronline.com/services/v2';
+
+function createPcoClient({ appId, secret, fetch = globalThis.fetch, base = BASE, userAgent = 'SetlistController (local stage controller)' }) {
+  const pair = `${appId}:${secret}`;
+  const auth = 'Basic ' + (typeof Buffer !== 'undefined' ? Buffer.from(pair).toString('base64') : btoa(pair));
+
+  async function get(pathOrUrl) {
+    const url = pathOrUrl.startsWith('http') ? pathOrUrl : base + pathOrUrl;
+    let res;
+    try {
+      // Read-only by design: only ever GET. Nothing is written to Services or
+      // Services LIVE.
+      res = await fetch(url, { method: 'GET', headers: { Authorization: auth, Accept: 'application/json', 'User-Agent': userAgent } });
+    } catch (err) {
+      throw new Error(`Can't reach Planning Center (${err.message}). Check the internet connection.`);
+    }
+    if (res.status === 401) throw new Error('Planning Center rejected the token. Run npm run pco-setup again.');
+    if (res.status === 403) throw new Error("Your Planning Center account doesn't have access to this. Ask an admin for Services access.");
+    if (res.status === 404) throw new Error('Planning Center says that plan or service type no longer exists.');
+    if (res.status === 429) throw new Error('Planning Center is rate-limiting requests. Wait 20 seconds and try again.');
+    if (!res.ok) throw new Error(`Planning Center error ${res.status}`);
+    return res.json();
+  }
+
+  // Follows links.next so long lists come back whole (capped, to be safe).
+  async function getAll(path) {
+    const data = [];
+    const included = [];
+    let next = path;
+    for (let page = 0; next && page < 10; page++) {
+      const doc = await get(next);
+      data.push(...(doc.data || []));
+      included.push(...(doc.included || []));
+      next = doc.links && doc.links.next;
+    }
+    return { data, included };
+  }
+
+  return {
+    async serviceTypes() {
+      const { data } = await getAll('/service_types?per_page=100');
+      return data.map((d) => ({ id: d.id, name: d.attributes.name }));
+    },
+
+    // Upcoming plans first, then the three most recent past ones.
+    async plans(serviceTypeId) {
+      const st = encodeURIComponent(serviceTypeId);
+      const [future, past] = await Promise.all([
+        get(`/service_types/${st}/plans?filter=future&order=sort_date&per_page=12`),
+        get(`/service_types/${st}/plans?filter=past&order=-sort_date&per_page=3`),
+      ]);
+      const plan = (d, when) => ({ id: d.id, serviceTypeId: String(serviceTypeId), title: d.attributes.title || '', dates: d.attributes.dates || '', sortDate: d.attributes.sort_date || '', when });
+      return [...(future.data || []).map((d) => plan(d, 'upcoming')), ...(past.data || []).map((d) => plan(d, 'past'))];
+    },
+
+    async plan(serviceTypeId, planId) {
+      const st = encodeURIComponent(serviceTypeId);
+      const pl = encodeURIComponent(planId);
+      const [planDoc, items] = await Promise.all([
+        get(`/service_types/${st}/plans/${pl}`),
+        getAll(`/service_types/${st}/plans/${pl}/items?include=song,key&per_page=100`),
+      ]);
+      const inc = new Map(items.included.map((x) => [`${x.type}:${x.id}`, x]));
+      const rel = (d, name) => d.relationships && d.relationships[name] && d.relationships[name].data;
+      const p = planDoc.data;
+      return {
+        plan: { id: p.id, serviceTypeId: String(serviceTypeId), title: p.attributes.title || '', dates: p.attributes.dates || '' },
+        items: items.data
+          .slice()
+          .sort((a, b) => (a.attributes.sequence || 0) - (b.attributes.sequence || 0))
+          .map((d) => {
+            const a = d.attributes;
+            const song = rel(d, 'song') && inc.get(`Song:${rel(d, 'song').id}`);
+            const key = rel(d, 'key') && inc.get(`Key:${rel(d, 'key').id}`);
+            return {
+              id: d.id,
+              type: a.item_type === 'song' ? 'song' : a.item_type === 'header' ? 'header' : a.item_type === 'media' ? 'media' : 'item',
+              title: a.title || '',
+              songId: rel(d, 'song') ? rel(d, 'song').id : null,
+              songTitle: song ? song.attributes.title : null,
+              key: a.key_name || (key && (key.attributes.starting_key || key.attributes.name)) || '',
+              length: a.length || 0,
+              notes: a.description || '',
+            };
+          }),
+      };
+    },
+  };
+}
+
+module.exports = { createPcoClient, BASE };
+
+});
+define("./pco-routes", function (module, exports, require) {
+// Planning Center endpoints for the page, shared by the server and the demo.
+//   GET  pco/status                    { configured }
+//   GET  pco/service-types             [{ id, name }]
+//   GET  pco/plans?st=ID               [{ id, title, dates, when }]
+//   GET  pco/plan?st=ID&plan=ID        { plan, items, suggestions, liveSongs }
+//   POST pco/import { st, plan, picks, name }   creates or replaces a setlist
+
+const { suggestMatches } = require('./songs');
+
+function createPcoRoutes({ client, bridge }) {
+  const need = () => { if (!client) throw new Error('Planning Center isn’t set up yet. On the Mac, run: npm run pco-setup'); };
+  // All Live songs in arrangement order, for the match pickers.
+  const liveSongs = () => bridge.state.songs.slice().sort((a, b) => a.start - b.start).map((s) => ({ id: s.id, title: s.title, start: s.start }));
+
+  return async function handle(method, route, query = {}, body = {}) {
+    if (method === 'GET' && route === 'status') return { configured: !!client };
+    need();
+    if (method === 'GET' && route === 'service-types') return client.serviceTypes();
+    if (method === 'GET' && route === 'plans') return client.plans(query.st);
+    if (method === 'GET' && route === 'plan') {
+      const { plan, items } = await client.plan(query.st, query.plan);
+      return { plan, items, suggestions: suggestMatches(items, liveSongs(), bridge.setlist.pcoLinks), liveSongs: liveSongs() };
+    }
+    if (method === 'POST' && route === 'import') {
+      // Fetch the plan again so the setlist matches Planning Center right now.
+      const { plan, items } = await client.plan(body.st, body.plan);
+      bridge.importPlan({ plan, items, picks: body.picks || {}, name: body.name, liveSongs: liveSongs() });
+      return { name: bridge.state.activeSetlist };
+    }
+    throw new Error(`Unknown Planning Center request: ${method} ${route}`);
+  };
+}
+
+module.exports = { createPcoRoutes };
+
+});
+define("../sim/pco-sample", function (module, exports, require) {
+// Sample Planning Center data in the API's JSON:API shape, served by a fake
+// fetch. Used by the tests, the demo and `PCO_FAKE=1 npm start`.
+// Song names are made up and match the demo Live set, except "Morning Tide",
+// which is deliberately missing from Live, and "Low Orbit (Acoustic)", which
+// only matches after ignoring the bracket.
+
+const BASE = 'https://api.planningcenteronline.com/services/v2';
+
+const serviceTypes = [
+  { type: 'ServiceType', id: '101', attributes: { name: 'Sunday Morning' } },
+  { type: 'ServiceType', id: '102', attributes: { name: 'Youth Night' } },
+];
+
+const plans = {
+  101: {
+    future: [
+      { type: 'Plan', id: '9001', attributes: { title: 'Light in the Harbor', dates: 'December 6, 2026', sort_date: '2026-12-06T10:00:00Z' } },
+      { type: 'Plan', id: '9002', attributes: { title: '', dates: 'December 13, 2026', sort_date: '2026-12-13T10:00:00Z' } },
+    ],
+    past: [{ type: 'Plan', id: '8999', attributes: { title: 'Thanksgiving', dates: 'November 29, 2026', sort_date: '2026-11-29T10:00:00Z' } }],
+  },
+  102: { future: [{ type: 'Plan', id: '9101', attributes: { title: 'Youth Kickoff', dates: 'December 4, 2026', sort_date: '2026-12-04T19:00:00Z' } }], past: [] },
+};
+
+const song = (id, title) => ({ type: 'Song', id, attributes: { title } });
+const key = (id, k) => ({ type: 'Key', id, attributes: { name: 'Default', starting_key: k } });
+const item = (id, sequence, item_type, title, extra = {}, rel = {}) => ({
+  type: 'Item', id,
+  attributes: { title, item_type, sequence, length: extra.length || 0, key_name: extra.key_name || null, description: extra.description || null },
+  relationships: {
+    song: { data: rel.song ? { type: 'Song', id: rel.song } : null },
+    key: { data: rel.key ? { type: 'Key', id: rel.key } : null },
+  },
+});
+
+const items = {
+  9001: {
+    data: [
+      item('1', 1, 'header', 'Pre-Service'),
+      item('2', 2, 'item', 'Welcome', { length: 120 }),
+      item('3', 3, 'song', 'Glass Harbor', { length: 300, key_name: 'G', description: 'Acoustic start, full band at verse 2' }, { song: '5001', key: '8001' }),
+      item('4', 4, 'song', 'Paper Lanterns', { length: 270 }, { song: '5003', key: '8003' }),
+      item('5', 5, 'item', 'Announcements', { length: 240 }),
+      item('6', 6, 'song', 'Morning Tide', { length: 280, key_name: 'D' }, { song: '5009' }),
+      item('7', 7, 'song', 'Low Orbit (Acoustic)', { length: 330, key_name: 'Bb' }, { song: '5002' }),
+      item('8', 8, 'header', 'Message'),
+      item('9', 9, 'item', 'Sermon', { length: 1800 }),
+    ],
+    included: [song('5001', 'Glass Harbor'), song('5003', 'Paper Lanterns'), song('5009', 'Morning Tide'), song('5002', 'Low Orbit (Acoustic)'), key('8001', 'G'), key('8003', 'E')],
+  },
+  9002: { data: [item('20', 1, 'song', 'Low Orbit', { key_name: 'A' }, { song: '5002' })], included: [song('5002', 'Low Orbit')] },
+  8999: { data: [item('30', 1, 'song', 'Glass Harbor', {}, { song: '5001' })], included: [song('5001', 'Glass Harbor')] },
+  9101: { data: [item('40', 1, 'song', 'Paper Lanterns', {}, { song: '5003' })], included: [song('5003', 'Paper Lanterns')] },
+};
+
+// A fetch that answers like Planning Center. `calls` records requests for tests.
+function createSampleFetch({ calls = [] } = {}) {
+  const json = (status, body) => ({ ok: status < 400, status, json: async () => body });
+  return async function fetch(url, opts = {}) {
+    calls.push({ url, method: opts.method || 'GET', headers: opts.headers || {} });
+    const auth = (opts.headers || {}).Authorization || '';
+    if (!auth.startsWith('Basic ')) return json(401, { errors: [{ title: 'Unauthorized' }] });
+    const u = new URL(url);
+    const path = u.pathname.replace('/services/v2', '');
+    let m;
+    if (path === '/service_types') return json(200, { data: serviceTypes, links: {} });
+    if ((m = path.match(/^\/service_types\/(\d+)\/plans$/))) {
+      const set = plans[m[1]];
+      if (!set) return json(404, {});
+      return json(200, { data: u.searchParams.get('filter') === 'past' ? set.past : set.future, links: {} });
+    }
+    if ((m = path.match(/^\/service_types\/(\d+)\/plans\/(\d+)$/))) {
+      const all = Object.values(plans).flatMap((x) => [...x.future, ...x.past]);
+      const p = all.find((x) => x.id === m[2]);
+      return p ? json(200, { data: p }) : json(404, {});
+    }
+    if ((m = path.match(/^\/service_types\/(\d+)\/plans\/(\d+)\/items$/))) {
+      const doc = items[m[2]];
+      if (!doc) return json(404, {});
+      // Split into two pages to exercise links.next.
+      const page = Number(u.searchParams.get('page') || 1);
+      const half = Math.ceil(doc.data.length / 2);
+      const data = page === 1 ? doc.data.slice(0, half) : doc.data.slice(half);
+      const links = page === 1 && doc.data.length > half ? { next: `${BASE}${path}?include=song,key&per_page=100&page=2` } : {};
+      return json(200, { data, included: doc.included, links });
+    }
+    return json(404, {});
+  };
+}
+
+module.exports = { createSampleFetch };
+
+});
 define('../src/live', function (module, exports, require) { module.exports = require('./live'); });
 define("../sim/fake-live", function (module, exports, require) {
 // Fake Ableton Live + AbletonOSC for testing without Live.
@@ -1213,7 +1587,14 @@ try { const saved = localStorage.getItem('demo-setlist'); if (saved) bridge.load
 bridge.on('setlist', (doc) => { try { localStorage.setItem('demo-setlist', JSON.stringify(doc)); } catch {} });
 const ready = createFakeLive({ tempo: 120, ...COUNT_IN_SET }).then((f) => { fake = f; return bridge.start(); });
 
+// Planning Center with sample plans (made-up songs), answered in the browser.
+const { createPcoClient } = require('./pco');
+const { createPcoRoutes } = require('./pco-routes');
+const { createSampleFetch } = require('../sim/pco-sample');
+const pcoHandle = createPcoRoutes({ client: createPcoClient({ appId: 'demo', secret: 'demo', fetch: createSampleFetch() }), bridge });
+
 window.SETLIST_TRANSPORT = {
+  pco: (method, route, query, body) => ready.then(() => pcoHandle(method, route, query || {}, body || {})),
   send: (cmd) => ready.then(() => { try { bridge.command(cmd); return { ok: true }; } catch (e) { return { ok: false, error: e.message }; } }),
   subscribe(onState) {
     let queued = false;
@@ -1250,6 +1631,11 @@ ready.then(() => {
   // How the page reaches the bridge. The demo build swaps this for an in-browser bridge.
   const transport = window.SETLIST_TRANSPORT || {
     send: (cmd) => fetch('/api/command', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cmd) }).then((r) => r.json()),
+    pco(method, route, query = {}, body) {
+      const qs = new URLSearchParams(query).toString();
+      return fetch(`/api/pco/${route}${qs ? `?${qs}` : ''}`, method === 'POST' ? { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) } : {})
+        .then((r) => r.json()).then((r) => { if (!r.ok) throw new Error(r.error); return r.data; });
+    },
     subscribe(onState, onError) {
       const es = new EventSource('/events');
       es.onmessage = (e) => onState(JSON.parse(e.data));
@@ -1311,7 +1697,7 @@ ready.then(() => {
   }
   // One floating panel at a time: 'menu' (gear), 'search', 'sheet' (setlists) or null.
   function openPanel(name) {
-    for (const id of ['menu', 'search', 'sheet']) $(id).hidden = id !== name;
+    for (const id of ['menu', 'search', 'sheet', 'pco']) $(id).hidden = id !== name;
     $('scrim').hidden = !name;
     $('gearBtn').setAttribute('aria-expanded', String(name === 'menu'));
     if (name === 'search') { $('q').value = ''; searchSel = 0; renderSearch(); $('q').focus(); }
@@ -1347,6 +1733,13 @@ ready.then(() => {
     }
     if (el('#clearTarget')) { $('targetInput').value = ''; return send({ type: 'setTarget', time: null }); }
     if (el('#resetTimer')) return send({ type: 'resetSetTimer' });
+    if (el('#pcoLoad')) { openPanel('pco'); return pcoStep('types', { name: null }); }
+    if (el('#pcoUpdate')) { openPanel('pco'); return pcoStep('review', { st: st.plan.serviceTypeId, plan: st.plan.planId, name: st.activeSetlist }); }
+    if (el('#pcoClose')) return openPanel(null);
+    if (el('#pcoBack')) return pcoStep(pcoState.back);
+    if (el('[data-st]')) return pcoStep('plans', { st: el('[data-st]').dataset.st, stName: el('[data-st]').dataset.name });
+    if (el('[data-plan]')) return pcoStep('review', { st: pcoState.st, plan: el('[data-plan]').dataset.plan });
+    if (el('#pcoImport')) return pcoImport();
     if (el('#doneBtn')) return setEditing(false);
     if (el('.views button')) { prefs.view = el('.views button').dataset.view; return savePrefs(); }
     if (!st) return;
@@ -1479,12 +1872,13 @@ ready.then(() => {
   function renderPerformance(s, song, inSong, cur, inLoop) {
     const playable = s.songs.filter((x) => !x.skip);
     const n = song ? playable.indexOf(song) : -1;
-    $('songPos').textContent = song ? `${n >= 0 ? `${n + 1} of ${playable.length}` : 'Skipped'}${inSong ? '' : ' · up next'}` : '';
+    $('songPos').textContent = song ? `${n >= 0 ? `${n + 1} of ${playable.length}` : 'Skipped'}${inSong ? '' : ' · up next'}${song.key ? ` · Key ${song.key}` : ''}` : '';
     $('songTitle').textContent = song ? song.title : s.sections.length ? '—' : 'No songs found';
     $('secName').textContent = inSong && cur ? cur.label : '';
     $('secName').classList.toggle('loop', inLoop);
-    $('notes').hidden = !(song && song.notes);
-    $('notes').textContent = song ? song.notes : '';
+    const allNotes = song ? [song.notes, song.planNotes].filter(Boolean).join('\n') : '';
+    $('notes').hidden = !allNotes;
+    $('notes').textContent = allNotes;
     $('elapsed').textContent = song && inSong ? clock(sec2(s.time - song.start)) : '0:00';
     $('remain').textContent = song ? `−${clock(sec2(song.end - (inSong ? s.time : song.start)))}` : '0:00';
 
@@ -1507,16 +1901,22 @@ ready.then(() => {
 
     const nx = inSong ? s.songs[s.nextSong] : null;
     $('next').innerHTML = !song ? '' : !inSong ? '<span class="l">Press play to start</span>'
-      : nx ? `<span class="l">Next</span><b>${esc(nx.title)}</b><span class="h">${song.after === 'next' ? 'plays straight into it' : 'stops after this song'}</span>`
+      : nx ? `<span class="l">Next</span>${planBetween(s, nx)}<b>${esc(nx.title)}</b><span class="h">${song.after === 'next' ? 'plays straight into it' : 'stops after this song'}</span>`
       : '<span class="l">Last song</span>';
   }
 
   function renderSetlist(s, song, inSong) {
     const playable = s.songs.filter((x) => !x.skip);
     $('setName').textContent = s.activeSetlist || 'Setlist';
-    $('setSummary').textContent = s.songs.length ? `${playable.length} songs · ${clock(playable.reduce((a, x) => a + sec2(x.end - x.start), 0))}` : '';
+    $('setSummary').textContent = s.songs.length ? `${playable.length} songs · ${clock(playable.reduce((a, x) => a + sec2(x.end - x.start), 0))}${s.plan ? ' · from Planning Center' : ''}` : '';
     const isOpen = (x, i) => !editing && (opened.has(x.id) || (prefs.expand && i === s.currentSong));
-    const key = JSON.stringify([editing, prefs.expand, [...opened], s.currentSong, Math.round(s.tempo), s.songs.map((x) => [x.id, x.notes, x.skip, x.after, x.sections])]);
+    const key = JSON.stringify([editing, prefs.expand, [...opened], s.currentSong, Math.round(s.tempo), s.plan, s.songs.map((x) => [x.id, x.notes, x.skip, x.after, x.sections, x.key])]);
+    // Planning Center items that aren't songs (and plan songs missing from Live),
+    // shown above the song they come before. Hidden while editing.
+    const extras = (before) => (!s.plan || editing ? '' : [
+      ...s.plan.dividers.filter((d) => d.before === before).map((d) => `<li class="divider ${d.type === 'header' ? 'header' : ''}"><b>${esc(d.title)}</b>${d.length ? `<span class="d">${clock(d.length)}</span>` : ''}</li>`),
+      ...s.plan.missing.filter((d) => d.before === before).map((d) => `<li class="divider missing"><b>${esc(d.title)}</b><span>not in your Live set</span></li>`),
+    ].join(''));
     if (key !== listKey && !drag) {
       listKey = key;
       let n = 0;
@@ -1524,7 +1924,7 @@ ready.then(() => {
         ? `<div class="empty">No songs yet. In Live's Arrangement View, name a locator in each song <b>Song Title: Intro</b> (a count-in before it can be called just <b>Count In</b>), and add one named <b>END</b> where each song stops.</div>`
         : s.songs.map((x, i) => {
           const num = x.skip ? '–' : ++n;
-          const head = `<div class="row"><div class="fill"></div><span class="num">${num}</span><span class="t">${esc(x.title)}</span><span class="d">${clock(sec2(x.end - x.start))}</span>${editing ? `<button class="grip" aria-label="Drag to reorder"><svg viewBox="0 0 24 24"><path d="M9 5a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3Zm6 0a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3ZM9 10.5a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3Zm6 0a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3ZM9 16a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3Zm6 0a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3Z"/></svg></button>` : `<button class="chev" aria-label="Show sections"><svg viewBox="0 0 24 24"><path d="m9 6-1.4 1.4 4.6 4.6-4.6 4.6L9 18l6-6z"/></svg></button>`}</div>`;
+          const head = `<div class="row"><div class="fill"></div><span class="num">${num}</span><span class="t">${esc(x.title)}${x.key ? `<span class="keytag">${esc(x.key)}</span>` : ''}</span><span class="d">${clock(sec2(x.end - x.start))}</span>${editing ? `<button class="grip" aria-label="Drag to reorder"><svg viewBox="0 0 24 24"><path d="M9 5a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3Zm6 0a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3ZM9 10.5a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3Zm6 0a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3ZM9 16a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3Zm6 0a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3Z"/></svg></button>` : `<button class="chev" aria-label="Show sections"><svg viewBox="0 0 24 24"><path d="m9 6-1.4 1.4 4.6 4.6-4.6 4.6L9 18l6-6z"/></svg></button>`}</div>`;
           if (editing) {
             return `<li class="song${x.skip ? ' skip' : ''}" data-id="${esc(x.id)}">${head}<div class="ed"><div class="r">
               <button data-ed="up" ${i ? '' : 'disabled'} aria-label="Move up">↑</button><button data-ed="down" ${i < s.songs.length - 1 ? '' : 'disabled'} aria-label="Move down">↓</button>
@@ -1533,8 +1933,9 @@ ready.then(() => {
               <textarea placeholder="Notes for the stage" aria-label="Notes">${esc(x.notes)}</textarea></div></li>`;
           }
           const secs = isOpen(x, i) ? `<ul class="secs">${x.sections.map((j) => `<li class="row" data-sec="${j}"><div class="fill"></div><span class="t">${esc(s.sections[j].label)}</span><span class="lp"></span><span class="d">${clock(sec2(s.sections[j].end - s.sections[j].start))}</span></li>`).join('')}</ul>` : '';
-          return `<li class="song${x.skip ? ' skip' : ''}${isOpen(x, i) ? ' open' : ''}" data-id="${esc(x.id)}">${head}${x.notes ? `<div class="note">${esc(x.notes)}</div>` : ''}${secs}</li>`;
-        }).join('');
+          const note = [x.notes, x.planNotes].filter(Boolean).join('\n');
+          return `${extras(x.id)}<li class="song${x.skip ? ' skip' : ''}${isOpen(x, i) ? ' open' : ''}" data-id="${esc(x.id)}">${head}${note ? `<div class="note">${esc(note)}</div>` : ''}${secs}</li>`;
+        }).join('') + extras(null);
     }
     if (editing) return;
     const qSec = s.queued && s.sections[s.queued.index];
@@ -1649,11 +2050,81 @@ ready.then(() => {
   }
   $('q').addEventListener('input', () => { searchSel = 0; renderSearch(); });
 
+  // Plan items between this song and the next one, e.g. "Announcements →".
+  function planBetween(s, nx) {
+    if (!s.plan) return '';
+    const items = s.plan.dividers.filter((d) => d.before === nx.id && d.type !== 'header');
+    return items.length ? `<span class="l">${items.map((d) => esc(d.title)).join(', ')} →</span>` : '';
+  }
+
+  // ---- Planning Center import (read-only) ----
+  const pcoState = { step: 'types', back: null };
+  const pcoMsg = (text, err) => { $('pcoBody').innerHTML = `<div class="msg${err ? ' err' : ''}">${text}</div>`; };
+  const pcoCall = (method, route, query, body) => (transport.pco ? transport.pco(method, route, query, body) : Promise.reject(new Error('Planning Center isn’t available here')));
+
+  async function pcoStep(step, args = {}) {
+    Object.assign(pcoState, args, { step });
+    $('pcoFoot').hidden = step !== 'review';
+    $('pcoBack').hidden = step === 'types' || (step === 'review' && !pcoState.fromPlans);
+    pcoMsg('Loading from Planning Center…');
+    try {
+      if (step === 'types') {
+        pcoState.fromPlans = false;
+        $('pcoTitle').textContent = 'Choose a service type';
+        const status = await pcoCall('GET', 'status');
+        if (!status.configured) return pcoMsg('Planning Center isn’t set up on this Mac yet. In Terminal, in the SetlistController folder, run <code>npm run pco-setup</code>, then restart <code>npm start</code>.');
+        const types = await pcoCall('GET', 'service-types');
+        $('pcoBody').innerHTML = types.length ? types.map((t) => `<button class="pick" data-st="${esc(t.id)}" data-name="${esc(t.name)}">${esc(t.name)}</button>`).join('') : '<div class="msg">No service types in this Planning Center account.</div>';
+      } else if (step === 'plans') {
+        pcoState.back = 'types';
+        pcoState.fromPlans = true;
+        $('pcoTitle').textContent = pcoState.stName || 'Choose a plan';
+        const plans = await pcoCall('GET', 'plans', { st: pcoState.st });
+        $('pcoBody').innerHTML = plans.length ? plans.map((p) => `<button class="pick" data-plan="${esc(p.id)}"><span>${esc(p.dates || 'No date')}${p.title ? ` · ${esc(p.title)}` : ''}</span><small>${p.when === 'past' ? 'Past' : 'Upcoming'}</small></button>`).join('') : '<div class="msg">No upcoming plans for this service type.</div>';
+      } else if (step === 'review') {
+        pcoState.back = 'plans';
+        $('pcoTitle').textContent = 'Check the song matches';
+        const r = await pcoCall('GET', 'plan', { st: pcoState.st, plan: pcoState.plan });
+        pcoState.review = r;
+        const opts = (sel) => `<option value="">Not in my Live set</option>` + r.liveSongs.map((x) => `<option value="${esc(x.id)}"${x.id === sel ? ' selected' : ''}>${esc(x.title)}</option>`).join('');
+        const how = { linked: 'Linked before', title: 'Matched by title', none: 'No match found. Pick the Live song, or leave it out' };
+        $('pcoBody').innerHTML = `<div class="msg" style="padding:10px 12px">${esc(r.plan.dates)}${r.plan.title ? ` · ${esc(r.plan.title)}` : ''}</div>` + r.items.map((it) => {
+          if (it.type !== 'song') return `<div class="it nonsong">${it.type === 'header' ? `<b>${esc(it.title)}</b>` : esc(it.title)}</div>`;
+          const sg = r.suggestions[it.id] || { liveId: null, how: 'none' };
+          return `<div class="it"><span class="t">${esc(it.songTitle || it.title)}${it.key ? `<span class="keytag">${esc(it.key)}</span>` : ''}</span><select data-item="${esc(it.id)}" aria-label="Live song for ${esc(it.title)}">${opts(sg.liveId)}</select><span class="how ${sg.how}">${how[sg.how]}</span></div>`;
+        }).join('');
+        $('pcoName').value = pcoState.name || [r.plan.dates, r.plan.title].filter(Boolean).join(' · ');
+        const existing = st && st.setlists.includes($('pcoName').value);
+        $('pcoImport').textContent = existing ? 'Update setlist' : 'Create setlist';
+      }
+    } catch (err) {
+      pcoMsg(esc(err.message), true);
+    }
+  }
+
+  async function pcoImport() {
+    const picks = {};
+    document.querySelectorAll('#pcoBody select[data-item]').forEach((sel) => { picks[sel.dataset.item] = sel.value || null; });
+    $('pcoImport').disabled = true;
+    try {
+      await pcoCall('POST', 'import', {}, { st: pcoState.st, plan: pcoState.plan, picks, name: $('pcoName').value.trim() });
+      pcoState.name = null;
+      openPanel(null);
+      prefs.view = 'setlist';
+      savePrefs();
+    } catch (err) {
+      problem(err.message);
+    } finally {
+      $('pcoImport').disabled = false;
+    }
+  }
+
   // ---- setlists sheet ----
   function renderSheet() {
     if (!st) return;
     $('setlistOpts').innerHTML = (st.setlists || []).map((name) => `<button class="opt" role="radio" aria-checked="${name === st.activeSetlist}" data-setlist="${esc(name)}"><span>${esc(name)}</span><svg class="ck" viewBox="0 0 24 24"><path d="m9 16.2-4.2-4.2-1.4 1.4L9 19 21 7l-1.4-1.4z"/></svg></button>`).join('');
     $('deleteBtn').disabled = (st.setlists || []).length < 2;
+    $('pcoUpdate').hidden = !st.plan;
     if (document.activeElement !== $('targetInput')) $('targetInput').value = st.targetEnd || '';
   }
   $('setForm').addEventListener('submit', (e) => {

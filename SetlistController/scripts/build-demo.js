@@ -81,7 +81,14 @@ try { const saved = localStorage.getItem('demo-setlist'); if (saved) bridge.load
 bridge.on('setlist', (doc) => { try { localStorage.setItem('demo-setlist', JSON.stringify(doc)); } catch {} });
 const ready = createFakeLive({ tempo: 120, ...COUNT_IN_SET }).then((f) => { fake = f; return bridge.start(); });
 
+// Planning Center with sample plans (made-up songs), answered in the browser.
+const { createPcoClient } = require('./pco');
+const { createPcoRoutes } = require('./pco-routes');
+const { createSampleFetch } = require('../sim/pco-sample');
+const pcoHandle = createPcoRoutes({ client: createPcoClient({ appId: 'demo', secret: 'demo', fetch: createSampleFetch() }), bridge });
+
 window.SETLIST_TRANSPORT = {
+  pco: (method, route, query, body) => ready.then(() => pcoHandle(method, route, query || {}, body || {})),
   send: (cmd) => ready.then(() => { try { bridge.command(cmd); return { ok: true }; } catch (e) { return { ok: false, error: e.message }; } }),
   subscribe(onState) {
     let queued = false;
@@ -146,6 +153,9 @@ ${main.replace('<!-- demo-slot -->', simPanel)}
 ${shims}
 ${mod('./songs', 'src/songs.js')}
 ${mod('./live', 'src/live.js')}
+${mod('./pco', 'src/pco.js')}
+${mod('./pco-routes', 'src/pco-routes.js')}
+${mod('../sim/pco-sample', 'sim/pco-sample.js')}
 define('../src/live', function (module, exports, require) { module.exports = require('./live'); });
 ${mod('../sim/fake-live', 'sim/fake-live.js')}
 ${boot}

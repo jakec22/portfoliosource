@@ -6,6 +6,8 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { LiveBridge } = require('./live');
+const { createPcoClient } = require('./pco');
+const { createPcoRoutes } = require('./pco-routes');
 
 const HTTP_PORT = Number(process.env.HTTP_PORT || 3080);
 const bridge = new LiveBridge({
@@ -34,6 +36,22 @@ bridge.on('setlist', (doc) => {
     });
   }, 300);
 });
+// Planning Center: token from pco.json (written by `npm run pco-setup`) or the
+// PCO_APP_ID / PCO_SECRET environment variables. PCO_FAKE=1 uses sample data.
+const pcoFile = path.join(__dirname, '..', 'pco.json');
+function makePcoClient() {
+  if (process.env.PCO_FAKE === '1') {
+    const { createSampleFetch } = require('../sim/pco-sample');
+    return createPcoClient({ appId: 'sample', secret: 'sample', fetch: createSampleFetch() });
+  }
+  let cfg = { appId: process.env.PCO_APP_ID, secret: process.env.PCO_SECRET };
+  if (!cfg.appId || !cfg.secret) {
+    try { cfg = JSON.parse(fs.readFileSync(pcoFile, 'utf8')); } catch { return null; }
+  }
+  return cfg.appId && cfg.secret ? createPcoClient(cfg) : null;
+}
+const pco = createPcoRoutes({ client: makePcoClient(), bridge });
+
 const clients = new Set();
 let pending = false;
 
@@ -78,6 +96,22 @@ const server = http.createServer((req, res) => {
         res.end(JSON.stringify({ ok: false, error: err.message }));
       }
     });
+  } else if (req.url.startsWith('/api/pco/')) {
+    const url = new URL(req.url, 'http://localhost');
+    const route = url.pathname.slice('/api/pco/'.length);
+    let body = '';
+    req.on('data', (c) => { body += c; if (body.length > 1e5) req.destroy(); });
+    req.on('end', async () => {
+      try {
+        const data = await pco(req.method, route, Object.fromEntries(url.searchParams), body ? JSON.parse(body) : {});
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, data }));
+      } catch (err) {
+        console.error(`  ✗ Planning Center: ${err.message}`);
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: err.message }));
+      }
+    });
   } else {
     res.writeHead(404);
     res.end();
@@ -88,6 +122,7 @@ bridge.start().then(() => {
   server.listen(HTTP_PORT, '0.0.0.0', () => {
     console.log(`Talking to AbletonOSC at ${bridge.host}:${bridge.port} (listening on ${bridge.listenPort})`);
     console.log(`Setlist file: ${setlistFile}`);
+    console.log(`Planning Center: ${process.env.PCO_FAKE === '1' ? 'sample data (PCO_FAKE=1)' : fs.existsSync(pcoFile) || process.env.PCO_APP_ID ? 'connected' : 'not set up (npm run pco-setup)'}`);
     console.log(`Open the controller:\n  http://localhost:${HTTP_PORT}`);
     for (const list of Object.values(os.networkInterfaces())) {
       for (const a of list || []) if (a.family === 'IPv4' && !a.internal) console.log(`  http://${a.address}:${HTTP_PORT}`);
