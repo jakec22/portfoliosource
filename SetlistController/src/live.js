@@ -155,12 +155,22 @@ class LiveBridge extends EventEmitter {
     for (let i = 0; i + 1 < args.length; i += 2) cues.push({ name: args[i], start: args[i + 1], cue: i / 2 });
     cues.sort((a, b) => a.start - b.start);
     const s = this.state;
+    const queuedSec = s.queued && s.sections[s.queued.index];
     s.sections = cues.map((c, i) => {
       const next = cues[i + 1];
       const end = next ? next.start : Math.max(s.songLength, c.start + 4 * this.barBeats());
       return { ...c, end };
     });
-    if (s.queued && s.queued.index >= s.sections.length) s.queued = null;
+    // Locators moved in Live: keep a queued jump pointing at the same section
+    // (same name; the nearest one if the name appears more than once).
+    if (queuedSec) {
+      let best = -1;
+      s.sections.forEach((x, i) => {
+        if (x.name === queuedSec.name && (best < 0 || Math.abs(x.start - queuedSec.start) < Math.abs(s.sections[best].start - queuedSec.start))) best = i;
+      });
+      if (best < 0) s.queued = null;
+      else s.queued.index = best;
+    }
     this._buildSongs();
   }
 

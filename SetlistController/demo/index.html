@@ -67,6 +67,10 @@
   .note { padding: 0 var(--gut-r) 10px calc(var(--gut) + 2.2em + 12px); color: var(--dim); font-size: 14px; white-space: pre-wrap; margin-top: -6px; }
 
   /* Edit mode */
+  .grip { width: 40px; height: 44px; margin-right: -8px; display: grid; place-items: center; color: var(--dim); cursor: grab; touch-action: none; flex: none; }
+  .grip svg { width: 20px; height: 20px; }
+  .song.dragging { position: relative; z-index: 2; background: var(--raise); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5); opacity: 0.95; }
+  .song.dragging .grip { cursor: grabbing; color: var(--text); }
   .ed { display: grid; gap: 8px; padding: 4px var(--gut-r) 14px calc(var(--gut) + 2.2em + 12px); border-bottom: 1px solid var(--line); }
   .ed .r { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
   .ed button { background: var(--raise); border-radius: 8px; min-width: 44px; min-height: 40px; }
@@ -510,12 +514,22 @@ class LiveBridge extends EventEmitter {
     for (let i = 0; i + 1 < args.length; i += 2) cues.push({ name: args[i], start: args[i + 1], cue: i / 2 });
     cues.sort((a, b) => a.start - b.start);
     const s = this.state;
+    const queuedSec = s.queued && s.sections[s.queued.index];
     s.sections = cues.map((c, i) => {
       const next = cues[i + 1];
       const end = next ? next.start : Math.max(s.songLength, c.start + 4 * this.barBeats());
       return { ...c, end };
     });
-    if (s.queued && s.queued.index >= s.sections.length) s.queued = null;
+    // Locators moved in Live: keep a queued jump pointing at the same section
+    // (same name; the nearest one if the name appears more than once).
+    if (queuedSec) {
+      let best = -1;
+      s.sections.forEach((x, i) => {
+        if (x.name === queuedSec.name && (best < 0 || Math.abs(x.start - queuedSec.start) < Math.abs(s.sections[best].start - queuedSec.start))) best = i;
+      });
+      if (best < 0) s.queued = null;
+      else s.queued.index = best;
+    }
     this._buildSongs();
   }
 
@@ -1037,6 +1051,45 @@ ready.then(() => {
     if (e.target.matches('input')) send({ type: 'updateSong', id, skip: e.target.checked });
     if (e.target.matches('textarea')) send({ type: 'updateSong', id, notes: e.target.value });
   });
+  // Drag to reorder (edit mode). The row moves live under the finger; the new
+  // order is sent once on release. Songs keep their Live locators either way.
+  let drag = null;
+  document.addEventListener('pointerdown', (e) => {
+    const g = e.target.closest('.grip');
+    if (!g) return;
+    e.preventDefault();
+    const li = g.closest('.song');
+    drag = { li, id: li.dataset.id, from: [...$('songs').children].indexOf(li) };
+    li.classList.add('dragging');
+    try { g.setPointerCapture(e.pointerId); } catch {}
+  });
+  document.addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    const list = $('songs');
+    let before = null;
+    for (const o of list.children) {
+      if (o === drag.li) continue;
+      const r = o.getBoundingClientRect();
+      if (e.clientY < r.top + r.height / 2) { before = o; break; }
+    }
+    if (before !== drag.li.nextElementSibling) list.insertBefore(drag.li, before);
+    const v = list.closest('.view').getBoundingClientRect(), view = list.closest('.view');
+    if (e.clientY < v.top + 48) view.scrollTop -= 10;
+    else if (e.clientY > v.bottom - 48) view.scrollTop += 10;
+  });
+  const endDrag = () => {
+    if (!drag) return;
+    const { li, id, from } = drag;
+    const to = [...$('songs').children].indexOf(li);
+    li.classList.remove('dragging');
+    drag = null;
+    listKey = '';
+    if (to !== from) send({ type: 'moveSong', id, to });
+    else render(st);
+  };
+  document.addEventListener('pointerup', endDrag);
+  document.addEventListener('pointercancel', endDrag);
+
   // Laptop keys; most Bluetooth page-turner pedals send arrows or Page Up/Down.
   document.addEventListener('keydown', (e) => {
     if (!st || e.target.closest('input, textarea, select') || e.metaKey || e.ctrlKey || e.altKey) return;
@@ -1122,14 +1175,14 @@ ready.then(() => {
     $('setSummary').innerHTML = s.songs.length ? `<b>${playable.length} songs</b> · ${clock(playable.reduce((a, x) => a + sec2(x.end - x.start), 0))}` : '';
     const isOpen = (x, i) => !editing && (opened.has(x.id) || (prefs.expand && i === s.currentSong));
     const key = JSON.stringify([editing, prefs.expand, [...opened], s.currentSong, Math.round(s.tempo), s.songs.map((x) => [x.id, x.notes, x.skip, x.after, x.sections])]);
-    if (key !== listKey) {
+    if (key !== listKey && !drag) {
       listKey = key;
       let n = 0;
       $('songs').innerHTML = !s.songs.length
         ? `<div class="empty">No songs yet. In Live's Arrangement View, name locators like <b>Song Title: Verse</b>, and add one named <b>END</b> where each song stops.</div>`
         : s.songs.map((x, i) => {
           const num = x.skip ? '–' : ++n;
-          const head = `<div class="row"><div class="fill"></div><span class="num">${num}</span><span class="t">${esc(x.title)}</span><span class="d">${clock(sec2(x.end - x.start))}</span>${editing ? '' : `<button class="chev" aria-label="Show sections"><svg viewBox="0 0 24 24"><path d="m9 6-1.4 1.4 4.6 4.6-4.6 4.6L9 18l6-6z"/></svg></button>`}</div>`;
+          const head = `<div class="row"><div class="fill"></div><span class="num">${num}</span><span class="t">${esc(x.title)}</span><span class="d">${clock(sec2(x.end - x.start))}</span>${editing ? `<button class="grip" aria-label="Drag to reorder"><svg viewBox="0 0 24 24"><path d="M9 5a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3Zm6 0a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3ZM9 10.5a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3Zm6 0a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3ZM9 16a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3Zm6 0a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3Z"/></svg></button>` : `<button class="chev" aria-label="Show sections"><svg viewBox="0 0 24 24"><path d="m9 6-1.4 1.4 4.6 4.6-4.6 4.6L9 18l6-6z"/></svg></button>`}</div>`;
           if (editing) {
             return `<li class="song${x.skip ? ' skip' : ''}" data-id="${esc(x.id)}">${head}<div class="ed"><div class="r">
               <button data-ed="up" ${i ? '' : 'disabled'} aria-label="Move up">↑</button><button data-ed="down" ${i < s.songs.length - 1 ? '' : 'disabled'} aria-label="Move down">↓</button>

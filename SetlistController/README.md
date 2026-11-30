@@ -28,14 +28,14 @@ Name your locators in Live's Arrangement View like this:
 A locator with a new title before the colon starts a new song.
 
 The **Setlist** panel shows the songs in play order. Tap **Edit** to:
-- reorder songs. The play order can differ from the order in the arrangement.
+- reorder songs by dragging the handle on the right (or with ↑/↓). The play order is independent of the arrangement. Each song stays linked to its own locators by name, so it keeps working if you reorder the setlist, move songs around in Live, or change their lengths. Notes, skip and end-of-song settings move with the song, and a queued jump follows its section.
 - choose what happens at the end of each song:
   - **Stop at the end** (default): Live stops just before the next song and the playhead moves to the next song in the setlist, ready for Play.
   - **Play into next song**: the next setlist song starts on the downbeat where this one ends, even if it's somewhere else in the arrangement.
 - skip a song for tonight.
 - write notes that show large on the Perform screen (capo, who counts in, cues).
 
-These settings are saved to `setlist.json` next to the code. Set `SETLIST_FILE` to keep a different file per show. Renaming a locator in Live creates a new song entry, but notes for the old name are kept in the file.
+These settings are saved to `setlist.json` next to the code. Set `SETLIST_FILE` to keep a different file per show. The link is the song title, so renaming a song in Live creates a new setlist entry at the end of the list. The old entry's notes stay in the file, and renaming it back brings them back.
 
 ### On stage
 

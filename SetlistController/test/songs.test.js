@@ -84,3 +84,34 @@ test('end of song against fake Live', async (t) => {
     assert.deepStrictEqual(live.song.jumps[2], { to: 0, at: 232 });
   });
 });
+
+test('moving songs around in Live keeps the setlist mapping', async (t) => {
+  const live = await createFakeLive({ port: 12400, replyPort: 12401, tempo: 120 });
+  const bridge = new LiveBridge({ port: 12400, listenPort: 12401 });
+  await bridge.start();
+  t.after(() => { bridge.stop(); live.close(); });
+  const s = bridge.state;
+  await until(() => s.connected && s.songs.length === 3);
+
+  // Setlist order: Paper Lanterns, Glass Harbor, Low Orbit, with options set.
+  bridge.command({ type: 'moveSong', id: 'Paper Lanterns', to: 0 });
+  bridge.command({ type: 'updateSong', id: 'Glass Harbor', notes: 'Capo 2', after: 'next' });
+  bridge.command({ type: 'queue', index: s.songs[2].sections[1] }); // Low Orbit: Verse
+  const queuedName = s.sections[s.queued.index].name;
+
+  // Rearrange the Live arrangement: Low Orbit first, Glass Harbor last.
+  const shift = { 'Glass Harbor': 400, 'Low Orbit': -104, 'Paper Lanterns': -100 };
+  let song = null;
+  live.song.cues = live.song.cues.map(([name, beat]) => {
+    if (name !== 'END') song = name.split(':')[0];
+    return [name, beat + shift[song]];
+  });
+  live.song.songLength = 500;
+  await until(() => s.sections.length && s.sections[0].name === 'Low Orbit: Intro', 5000);
+
+  assert.deepStrictEqual(s.songs.map((x) => x.title), ['Paper Lanterns', 'Glass Harbor', 'Low Orbit'], 'setlist order kept');
+  const gh = s.songs.find((x) => x.id === 'Glass Harbor');
+  assert.deepStrictEqual([gh.notes, gh.after, gh.start], ['Capo 2', 'next', 400], 'options kept, new position used');
+  assert.strictEqual(s.sections[s.queued.index].name, queuedName, 'queued jump follows its section');
+  assert.strictEqual(s.sections[s.queued.index].start, 16);
+});
