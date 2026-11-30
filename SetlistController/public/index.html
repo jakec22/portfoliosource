@@ -701,11 +701,10 @@
       return send({ type: 'moveSong', id, to: i + (el('[data-ed]').dataset.ed === 'up' ? -1 : 1) });
     }
     if (el('.chev')) {
-      const x = st.songs.find((y) => y.id === el('.song').dataset.id);
-      const close = !!x && songOpen(x);
-      opened.clear();
-      closed.clear();
-      for (const y of expandable()) (close ? closed : opened).add(y.id);
+      // Opens or closes just this song.
+      const id = el('.song').dataset.id;
+      const x = st.songs.find((y) => y.id === id);
+      if (x && songOpen(x)) { opened.delete(id); closed.add(id); } else { opened.add(id); closed.delete(id); }
       listKey = '';
       return render(st);
     }
@@ -908,7 +907,7 @@
         ? `<div class="empty">No songs yet. In Live's Arrangement View, name a locator in each song <b>Song Title: Intro</b> (a count-in before it can be called just <b>Count In</b>), and add one named <b>END</b> where each song stops.</div>`
         : s.songs.map((x, i) => {
           const num = x.skip ? '–' : ++n;
-          const head = `<div class="row"><div class="fill"></div><span class="num">${num}</span><span class="t">${esc(x.title)}${x.key ? `<span class="keytag">${esc(x.key)}</span>` : ''}</span>${isPad(x) ? '<span class="padtag">Click &amp; pad</span>' : ''}<span class="d">${dur(x) ? clock(dur(x)) : '—'}</span>${editing ? `<button class="grip" aria-label="Drag to reorder"><svg viewBox="0 0 24 24"><path d="M9 5a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3Zm6 0a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3ZM9 10.5a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3Zm6 0a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3ZM9 16a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3Zm6 0a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3Z"/></svg></button>` : isPad(x) ? '<span class="chev"></span>' : `<button class="chev" aria-label="Show or hide sections for every song"><svg viewBox="0 0 24 24"><path d="m9 6-1.4 1.4 4.6 4.6-4.6 4.6L9 18l6-6z"/></svg></button>`}</div>`;
+          const head = `<div class="row"><div class="fill"></div><span class="num">${num}</span><span class="t">${esc(x.title)}${x.key ? `<span class="keytag">${esc(x.key)}</span>` : ''}</span>${isPad(x) ? '<span class="padtag">Click &amp; pad</span>' : ''}<span class="d">${dur(x) ? clock(dur(x)) : '—'}</span>${editing ? `<button class="grip" aria-label="Drag to reorder"><svg viewBox="0 0 24 24"><path d="M9 5a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3Zm6 0a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3ZM9 10.5a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3Zm6 0a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3ZM9 16a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3Zm6 0a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3Z"/></svg></button>` : isPad(x) ? '<span class="chev"></span>' : `<button class="chev" aria-label="Show or hide this song's sections"><svg viewBox="0 0 24 24"><path d="m9 6-1.4 1.4 4.6 4.6-4.6 4.6L9 18l6-6z"/></svg></button>`}</div>`;
           if (editing) {
             const sigs = ['2/4', '3/4', '4/4', '5/4', '6/4', '6/8', '7/8', '9/8', '12/8'];
             const sig = `${x.sigNum}/${x.sigDen}`;
