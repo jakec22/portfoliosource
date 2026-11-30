@@ -392,6 +392,7 @@ class LiveBridge extends EventEmitter {
           // Stopped: Live starts from its insert marker, which only a locator
           // jump moves (setting the song time doesn't). Not quantized when stopped.
           this._jump([s.sections[song.sections[0]].cue]);
+          this.send('/live/song/set/current_song_time', [osc.f(song.start)]);
           this._action(`Restart ${song.title}`);
           break;
         }
@@ -432,7 +433,7 @@ class LiveBridge extends EventEmitter {
         } else {
           let j = (song ? s.currentSong : s.nextSong) - 1;
           while (j >= 0 && s.songs[j].skip) j--;
-          if (j < 0) throw new Error('Already at the first song');
+          if (j < 0) throw new Error('Already at the start of the first song');
           if (restartQueued) s.queued = null;
           this._goToSong(j, cmd.at === 'now' ? 'now' : 'section');
         }

@@ -51,7 +51,8 @@ test('end of song against fake Live', async (t) => {
     bridge.command({ type: 'continue' });
     await until(() => s.playing && s.time > 70);
     await until(() => !live.song.playing);
-    assert.ok(live.song.time > 94 && live.song.time <= 96, `stopped at ${live.song.time}`);
+    const stoppedAt = live.song.stopPos;
+    assert.ok(stoppedAt > 94 && stoppedAt <= 96, `stopped at ${stoppedAt}`);
     await until(() => live.song.time === 104);
     await until(() => s.songs[s.currentSong]?.title === 'Low Orbit');
   });
@@ -197,4 +198,25 @@ test('restart while stopped moves Live with a locator jump', async (t) => {
   assert.deepStrictEqual(live.song.jumps, [{ to: 104, at: 104 }]);
   assert.strictEqual(live.song.playing, false, 'stays stopped');
   assert.strictEqual(s.error, null, 'no false alarm');
+});
+
+test('stop mid-song, restart, play: starts from the top of the song', async (t) => {
+  const live = await createFakeLive({ port: 12900, replyPort: 12901, tempo: 480 });
+  const bridge = new LiveBridge({ port: 12900, listenPort: 12901 });
+  await bridge.start();
+  t.after(() => { bridge.stop(); live.close(); });
+  const s = bridge.state;
+  await until(() => s.connected && s.songs.length === 3);
+
+  bridge.command({ type: 'playSong', id: 'Low Orbit' });
+  await until(() => live.song.time === 104);
+  bridge.command({ type: 'play' });
+  await until(() => s.time > 130 && s.time < 150);
+  bridge.command({ type: 'stop' });
+  await until(() => !s.playing);
+  bridge.command({ type: 'restartNow' });
+  await wait(100);
+  bridge.command({ type: 'play' });
+  await until(() => s.playing);
+  assert.ok(live.song.time >= 104 && live.song.time < 110, `playing from ${live.song.time}`);
 });

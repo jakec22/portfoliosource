@@ -120,6 +120,8 @@ The tests run the real bridge against the simulator over UDP. They check that qu
 
 ## Troubleshooting
 
+- **Play starts from Live's insert marker**, like the spacebar in Live, not from wherever you last stopped. Restart, Back, picking a song while stopped, and the automatic setup of the next song all move the insert marker, so Play starts where the page shows.
+
 - **After `git pull`, always restart the server** (Ctrl+C, then `npm start`). The page picks up changes straight away, but the server keeps running its old code until restarted. When the two don't match, the page shows a red line saying so.
 - Problems talking to Live appear in the red line above the transport bar, and every button press is logged in the Terminal window running `npm start`.
 - **`npm run probe`** checks what your Live set accepts, without the page. Stop `npm start` first, because they share a port. It confirms AbletonOSC is answering, then tries moving the playhead and jumping to the first locator, and prints ✓ or ✗ for each.

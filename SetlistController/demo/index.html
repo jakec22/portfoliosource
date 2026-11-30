@@ -752,6 +752,7 @@ class LiveBridge extends EventEmitter {
           // Stopped: Live starts from its insert marker, which only a locator
           // jump moves (setting the song time doesn't). Not quantized when stopped.
           this._jump([s.sections[song.sections[0]].cue]);
+          this.send('/live/song/set/current_song_time', [osc.f(song.start)]);
           this._action(`Restart ${song.title}`);
           break;
         }
@@ -792,7 +793,7 @@ class LiveBridge extends EventEmitter {
         } else {
           let j = (song ? s.currentSong : s.nextSong) - 1;
           while (j >= 0 && s.songs[j].skip) j--;
-          if (j < 0) throw new Error('Already at the first song');
+          if (j < 0) throw new Error('Already at the start of the first song');
           if (restartQueued) s.queued = null;
           this._goToSong(j, cmd.at === 'now' ? 'now' : 'section');
         }
@@ -871,6 +872,11 @@ function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 
     cues, // [name, beat]
     songLength,
     pendingJump: null, // { to, at }
+    // Like Live: Play starts from the insert marker; Stop puts the reported
+    // song time back on the marker but remembers where it stopped, and
+    // Continue resumes from there.
+    marker: 0,
+    stopPos: null,
     jumps: [], // history: { to, at } for tests
   };
 
@@ -897,7 +903,8 @@ function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 
   };
 
   function jumpTo(to) {
-    if (!song.playing || !quantBeats()) { song.time = to; song.jumps.push({ to, at: song.time }); return; }
+    if (!song.playing) { song.time = song.marker = to; song.stopPos = null; song.jumps.push({ to, at: to }); return; }
+    if (!quantBeats()) { song.time = to; song.jumps.push({ to, at: song.time }); return; }
     song.pendingJump = { to, at: nextGrid(song.time) };
   }
 
@@ -910,13 +917,19 @@ function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 
       const get = address.match(/^\/live\/song\/get\/(\w+)$/);
       if (get && getters[get[1]]) { reply(address, getters[get[1]]()); continue; }
       switch (address) {
-        case '/live/song/start_playing': song.time = 0; song.playing = true; break;
-        case '/live/song/continue_playing': song.playing = true; break;
-        case '/live/song/stop_playing': song.playing = false; song.pendingJump = null; break;
+        case '/live/song/start_playing': song.time = song.marker; song.stopPos = null; song.playing = true; break;
+        case '/live/song/continue_playing': if (!song.playing && song.stopPos !== null) song.time = song.stopPos; song.stopPos = null; song.playing = true; break;
+        case '/live/song/stop_playing':
+          if (song.playing) { song.stopPos = song.time; song.time = song.marker; }
+          song.playing = false; song.pendingJump = null; break;
         case '/live/song/set/loop': song.loop = !!v; break;
         case '/live/song/set/loop_start': song.loopStart = v; break;
         case '/live/song/set/loop_length': song.loopLength = v; break;
-        case '/live/song/set/current_song_time': if (!ignoreSetTime) { song.time = v; song.jumps.push({ to: v, at: null }); } break;
+        case '/live/song/set/current_song_time':
+          if (ignoreSetTime) break;
+          song.time = v; song.jumps.push({ to: v, at: null });
+          if (!song.playing) { song.marker = v; song.stopPos = null; }
+          break;
         case '/live/song/cue_point/jump': {
           const cue = typeof v === 'string' ? song.cues.find((c) => c[0] === v) : song.cues[v];
           if (cue) jumpTo(cue[1]);
@@ -1089,7 +1102,7 @@ ready.then(() => {
     if (el('.views button')) { prefs.view = el('.views button').dataset.view; return savePrefs(); }
     if (!st) return;
     if (el('[data-cmd]')) return send({ type: el('[data-cmd]').dataset.cmd });
-    if (el('#playBtn')) return send({ type: st.playing ? 'stop' : 'continue' });
+    if (el('#playBtn')) return send({ type: st.playing ? 'stop' : 'play' });
     if (el('#backBtn')) return back();
     if (el('#restartBtn')) return send({ type: 'restartNow' });
     if (el('#nextBtn')) return send({ type: 'nextSong', at: { dynamic: 'song', section: 'section', now: 'now' }[prefs.jump] });
@@ -1159,7 +1172,7 @@ ready.then(() => {
   document.addEventListener('keydown', (e) => {
     if (!st || e.target.closest('input, textarea, select') || e.metaKey || e.ctrlKey || e.altKey) return;
     const k = e.key;
-    if (k === ' ') send({ type: st.playing ? 'stop' : 'continue' });
+    if (k === ' ') send({ type: st.playing ? 'stop' : 'play' });
     else if (k === 'ArrowRight' || k === 'PageDown') $('nextBtn').click();
     else if (k === 'ArrowLeft' || k === 'PageUp') back();
     else if (k === 'Escape') { setMenu(false); send({ type: 'cancelQueue' }); }

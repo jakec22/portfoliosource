@@ -32,6 +32,11 @@ function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 
     cues, // [name, beat]
     songLength,
     pendingJump: null, // { to, at }
+    // Like Live: Play starts from the insert marker; Stop puts the reported
+    // song time back on the marker but remembers where it stopped, and
+    // Continue resumes from there.
+    marker: 0,
+    stopPos: null,
     jumps: [], // history: { to, at } for tests
   };
 
@@ -58,7 +63,8 @@ function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 
   };
 
   function jumpTo(to) {
-    if (!song.playing || !quantBeats()) { song.time = to; song.jumps.push({ to, at: song.time }); return; }
+    if (!song.playing) { song.time = song.marker = to; song.stopPos = null; song.jumps.push({ to, at: to }); return; }
+    if (!quantBeats()) { song.time = to; song.jumps.push({ to, at: song.time }); return; }
     song.pendingJump = { to, at: nextGrid(song.time) };
   }
 
@@ -71,13 +77,19 @@ function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 
       const get = address.match(/^\/live\/song\/get\/(\w+)$/);
       if (get && getters[get[1]]) { reply(address, getters[get[1]]()); continue; }
       switch (address) {
-        case '/live/song/start_playing': song.time = 0; song.playing = true; break;
-        case '/live/song/continue_playing': song.playing = true; break;
-        case '/live/song/stop_playing': song.playing = false; song.pendingJump = null; break;
+        case '/live/song/start_playing': song.time = song.marker; song.stopPos = null; song.playing = true; break;
+        case '/live/song/continue_playing': if (!song.playing && song.stopPos !== null) song.time = song.stopPos; song.stopPos = null; song.playing = true; break;
+        case '/live/song/stop_playing':
+          if (song.playing) { song.stopPos = song.time; song.time = song.marker; }
+          song.playing = false; song.pendingJump = null; break;
         case '/live/song/set/loop': song.loop = !!v; break;
         case '/live/song/set/loop_start': song.loopStart = v; break;
         case '/live/song/set/loop_length': song.loopLength = v; break;
-        case '/live/song/set/current_song_time': if (!ignoreSetTime) { song.time = v; song.jumps.push({ to: v, at: null }); } break;
+        case '/live/song/set/current_song_time':
+          if (ignoreSetTime) break;
+          song.time = v; song.jumps.push({ to: v, at: null });
+          if (!song.playing) { song.marker = v; song.stopPos = null; }
+          break;
         case '/live/song/cue_point/jump': {
           const cue = typeof v === 'string' ? song.cues.find((c) => c[0] === v) : song.cues[v];
           if (cue) jumpTo(cue[1]);

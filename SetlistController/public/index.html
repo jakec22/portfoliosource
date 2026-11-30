@@ -307,7 +307,7 @@
     if (el('.views button')) { prefs.view = el('.views button').dataset.view; return savePrefs(); }
     if (!st) return;
     if (el('[data-cmd]')) return send({ type: el('[data-cmd]').dataset.cmd });
-    if (el('#playBtn')) return send({ type: st.playing ? 'stop' : 'continue' });
+    if (el('#playBtn')) return send({ type: st.playing ? 'stop' : 'play' });
     if (el('#backBtn')) return back();
     if (el('#restartBtn')) return send({ type: 'restartNow' });
     if (el('#nextBtn')) return send({ type: 'nextSong', at: { dynamic: 'song', section: 'section', now: 'now' }[prefs.jump] });
@@ -377,7 +377,7 @@
   document.addEventListener('keydown', (e) => {
     if (!st || e.target.closest('input, textarea, select') || e.metaKey || e.ctrlKey || e.altKey) return;
     const k = e.key;
-    if (k === ' ') send({ type: st.playing ? 'stop' : 'continue' });
+    if (k === ' ') send({ type: st.playing ? 'stop' : 'play' });
     else if (k === 'ArrowRight' || k === 'PageDown') $('nextBtn').click();
     else if (k === 'ArrowLeft' || k === 'PageUp') back();
     else if (k === 'Escape') { setMenu(false); send({ type: 'cancelQueue' }); }
