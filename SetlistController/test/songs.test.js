@@ -115,3 +115,30 @@ test('moving songs around in Live keeps the setlist mapping', async (t) => {
   assert.strictEqual(s.sections[s.queued.index].name, queuedName, 'queued jump follows its section');
   assert.strictEqual(s.sections[s.queued.index].start, 16);
 });
+
+test('back button queues the start of the song, twice goes to the previous song', async (t) => {
+  const live = await createFakeLive({ port: 12500, replyPort: 12501, tempo: 960 });
+  const bridge = new LiveBridge({ port: 12500, listenPort: 12501 });
+  await bridge.start();
+  t.after(() => { bridge.stop(); live.close(); });
+  const s = bridge.state;
+  await until(() => s.connected && s.songs.length === 3);
+
+  bridge.command({ type: 'playSong', id: 'Low Orbit' });
+  await until(() => live.song.time === 104);
+  bridge.command({ type: 'continue' });
+  await until(() => s.time > 125 && s.time < 140); // Low Orbit: Verse (120–152)
+  live.song.jumps.length = 0;
+  bridge.command({ type: 'restartSong', at: 'section' });
+  assert.strictEqual(s.sections[s.queued.index].name, 'Low Orbit: Intro', 'restart is queued');
+  assert.strictEqual(live.song.jumps.length, 0, 'not sent immediately');
+  await until(() => live.song.jumps.length === 1);
+  assert.deepStrictEqual(live.song.jumps[0], { to: 104, at: 152 });
+
+  await until(() => s.time > 106 && s.time < 118); // back in Low Orbit: Intro
+  bridge.command({ type: 'restartSong', at: 'section' });
+  bridge.command({ type: 'restartSong', at: 'section' }); // pressed again → previous song
+  assert.strictEqual(s.sections[s.queued.index].name, 'Glass Harbor: Intro');
+  await until(() => live.song.jumps.length === 2);
+  assert.deepStrictEqual(live.song.jumps[1], { to: 0, at: 120 });
+});

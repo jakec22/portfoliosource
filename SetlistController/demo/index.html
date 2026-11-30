@@ -193,7 +193,7 @@
     <footer class="transport">
       <button class="tb gear" id="gearBtn" aria-label="Settings" aria-expanded="false"><svg viewBox="0 0 24 24"><path d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Zm8.6 4.9-1.9 1.1.2 2.2-2 1.2-1.9-1.1-1.9 1.4L11 20.6l-1.1-2.2-2.2-.3-.8-2.2-2-.9.1-2.3L3.4 11l1.5-1.7-.3-2.2 2.1-.9.9-2.1 2.2.3L11.5 3l1.6 1.6 2.2-.3.8 2.1 2 1.1-.3 2.2 1.6 1.6-.8 2.1Z"/></svg></button>
       <div class="mid">
-        <button class="tb" data-cmd="restartSong" aria-label="Restart song or previous song"><svg viewBox="0 0 24 24"><path d="M6 5h2v14H6zM20 5v14L9.5 12z"/></svg></button>
+        <button class="tb" id="backBtn" aria-label="Back to start of song; press again for previous song"><svg viewBox="0 0 24 24"><path d="M6 5h2v14H6zM20 5v14L9.5 12z"/></svg></button>
         <button class="tb play" id="playBtn" aria-label="Play"><svg viewBox="0 0 24 24" id="playIcon"><path d="M7 4.5v15L20 12z"/></svg></button>
         <button class="tb" id="nextBtn" aria-label="Next song"><svg viewBox="0 0 24 24"><path d="M4 5v14L14.5 12zM16 5h2v14h-2z"/></svg></button>
         <button class="tb" id="loopBtn" aria-label="Loop current section" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M7 7h10v3l4-4-4-4v3H5v6h2zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2z"/></svg></button>
@@ -732,18 +732,30 @@ class LiveBridge extends EventEmitter {
         this._goToSong(s.nextSong, cmd.at);
         break;
       case 'restartSong': {
-        // Stopped at a song's start: step back to the previous setlist song.
+        // Back button. While playing it queues the start of the current song
+        // (at: 'section' = end of this section, 'now' = next quantize step).
+        // Pressed again while that restart is queued, or when stopped at the
+        // start of a song, it goes to the previous setlist song instead.
         const song = s.songs[s.currentSong];
-        if (song && (s.playing || s.time - song.start > 0.5)) {
-          s.queued = null;
-          if (s.loop.on) this._setLoop(false);
-          this._jump([s.sections[song.sections[0]].cue]);
-          this._action(`Restart ${song.title}`);
+        const first = song && song.sections[0];
+        const restartQueued = s.queued && s.queued.index === first;
+        if (song && !restartQueued && (s.playing || s.time - song.start > 0.5)) {
+          if (s.playing && cmd.at !== 'now') {
+            s.queued = { index: first, keepLoop: false, at: 'section' };
+            this._action(`Queued restart: ${song.title}`);
+            this._checkQueue();
+          } else {
+            s.queued = null;
+            if (s.loop.on) this._setLoop(false);
+            this._jump([s.sections[first].cue]);
+            this._action(`Restart ${song.title}`);
+          }
         } else {
           let j = (song ? s.currentSong : s.nextSong) - 1;
           while (j >= 0 && s.songs[j].skip) j--;
           if (j < 0) throw new Error('Already at the first song');
-          this._goToSong(j);
+          if (restartQueued) s.queued = null;
+          this._goToSong(j, cmd.at === 'now' ? 'now' : 'section');
         }
         break;
       }
@@ -989,6 +1001,7 @@ ready.then(() => {
     if (st.queued && st.queued.index === i) return send({ type: 'cancelQueue' });
     send({ type: !st.playing || prefs.jump === 'now' ? 'jump' : 'queue', index: i });
   }
+  const back = () => send({ type: 'restartSong', at: prefs.jump === 'now' ? 'now' : 'section' });
   function toggleLoop() {
     const cur = st.sections[st.current];
     if (st.loop.on) send({ type: 'unloop' });
@@ -1027,6 +1040,7 @@ ready.then(() => {
     if (!st) return;
     if (el('[data-cmd]')) return send({ type: el('[data-cmd]').dataset.cmd });
     if (el('#playBtn')) return send({ type: st.playing ? 'stop' : 'continue' });
+    if (el('#backBtn')) return back();
     if (el('#nextBtn')) return send({ type: 'nextSong', at: { dynamic: 'song', section: 'section', now: 'now' }[prefs.jump] });
     if (el('#loopBtn')) return toggleLoop();
     if (el('[data-ed]')) {
@@ -1096,7 +1110,7 @@ ready.then(() => {
     const k = e.key;
     if (k === ' ') send({ type: st.playing ? 'stop' : 'continue' });
     else if (k === 'ArrowRight' || k === 'PageDown') $('nextBtn').click();
-    else if (k === 'ArrowLeft' || k === 'PageUp') send({ type: 'restartSong' });
+    else if (k === 'ArrowLeft' || k === 'PageUp') back();
     else if (k === 'Escape') { setMenu(false); send({ type: 'cancelQueue' }); }
     else if (k === 'l') toggleLoop();
     else if (/^[1-9]$/.test(k)) { const song = shownSong(st), i = song && song.sections[Number(k) - 1]; if (i !== undefined && !prefs.lock) goSection(i); }

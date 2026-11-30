@@ -373,18 +373,30 @@ class LiveBridge extends EventEmitter {
         this._goToSong(s.nextSong, cmd.at);
         break;
       case 'restartSong': {
-        // Stopped at a song's start: step back to the previous setlist song.
+        // Back button. While playing it queues the start of the current song
+        // (at: 'section' = end of this section, 'now' = next quantize step).
+        // Pressed again while that restart is queued, or when stopped at the
+        // start of a song, it goes to the previous setlist song instead.
         const song = s.songs[s.currentSong];
-        if (song && (s.playing || s.time - song.start > 0.5)) {
-          s.queued = null;
-          if (s.loop.on) this._setLoop(false);
-          this._jump([s.sections[song.sections[0]].cue]);
-          this._action(`Restart ${song.title}`);
+        const first = song && song.sections[0];
+        const restartQueued = s.queued && s.queued.index === first;
+        if (song && !restartQueued && (s.playing || s.time - song.start > 0.5)) {
+          if (s.playing && cmd.at !== 'now') {
+            s.queued = { index: first, keepLoop: false, at: 'section' };
+            this._action(`Queued restart: ${song.title}`);
+            this._checkQueue();
+          } else {
+            s.queued = null;
+            if (s.loop.on) this._setLoop(false);
+            this._jump([s.sections[first].cue]);
+            this._action(`Restart ${song.title}`);
+          }
         } else {
           let j = (song ? s.currentSong : s.nextSong) - 1;
           while (j >= 0 && s.songs[j].skip) j--;
           if (j < 0) throw new Error('Already at the first song');
-          this._goToSong(j);
+          if (restartQueued) s.queued = null;
+          this._goToSong(j, cmd.at === 'now' ? 'now' : 'section');
         }
         break;
       }

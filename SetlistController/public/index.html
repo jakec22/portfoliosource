@@ -191,7 +191,7 @@
     <footer class="transport">
       <button class="tb gear" id="gearBtn" aria-label="Settings" aria-expanded="false"><svg viewBox="0 0 24 24"><path d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Zm8.6 4.9-1.9 1.1.2 2.2-2 1.2-1.9-1.1-1.9 1.4L11 20.6l-1.1-2.2-2.2-.3-.8-2.2-2-.9.1-2.3L3.4 11l1.5-1.7-.3-2.2 2.1-.9.9-2.1 2.2.3L11.5 3l1.6 1.6 2.2-.3.8 2.1 2 1.1-.3 2.2 1.6 1.6-.8 2.1Z"/></svg></button>
       <div class="mid">
-        <button class="tb" data-cmd="restartSong" aria-label="Restart song or previous song"><svg viewBox="0 0 24 24"><path d="M6 5h2v14H6zM20 5v14L9.5 12z"/></svg></button>
+        <button class="tb" id="backBtn" aria-label="Back to start of song; press again for previous song"><svg viewBox="0 0 24 24"><path d="M6 5h2v14H6zM20 5v14L9.5 12z"/></svg></button>
         <button class="tb play" id="playBtn" aria-label="Play"><svg viewBox="0 0 24 24" id="playIcon"><path d="M7 4.5v15L20 12z"/></svg></button>
         <button class="tb" id="nextBtn" aria-label="Next song"><svg viewBox="0 0 24 24"><path d="M4 5v14L14.5 12zM16 5h2v14h-2z"/></svg></button>
         <button class="tb" id="loopBtn" aria-label="Loop current section" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M7 7h10v3l4-4-4-4v3H5v6h2zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2z"/></svg></button>
@@ -261,6 +261,7 @@
     if (st.queued && st.queued.index === i) return send({ type: 'cancelQueue' });
     send({ type: !st.playing || prefs.jump === 'now' ? 'jump' : 'queue', index: i });
   }
+  const back = () => send({ type: 'restartSong', at: prefs.jump === 'now' ? 'now' : 'section' });
   function toggleLoop() {
     const cur = st.sections[st.current];
     if (st.loop.on) send({ type: 'unloop' });
@@ -299,6 +300,7 @@
     if (!st) return;
     if (el('[data-cmd]')) return send({ type: el('[data-cmd]').dataset.cmd });
     if (el('#playBtn')) return send({ type: st.playing ? 'stop' : 'continue' });
+    if (el('#backBtn')) return back();
     if (el('#nextBtn')) return send({ type: 'nextSong', at: { dynamic: 'song', section: 'section', now: 'now' }[prefs.jump] });
     if (el('#loopBtn')) return toggleLoop();
     if (el('[data-ed]')) {
@@ -368,7 +370,7 @@
     const k = e.key;
     if (k === ' ') send({ type: st.playing ? 'stop' : 'continue' });
     else if (k === 'ArrowRight' || k === 'PageDown') $('nextBtn').click();
-    else if (k === 'ArrowLeft' || k === 'PageUp') send({ type: 'restartSong' });
+    else if (k === 'ArrowLeft' || k === 'PageUp') back();
     else if (k === 'Escape') { setMenu(false); send({ type: 'cancelQueue' }); }
     else if (k === 'l') toggleLoop();
     else if (/^[1-9]$/.test(k)) { const song = shownSong(st), i = song && song.sections[Number(k) - 1]; if (i !== undefined && !prefs.lock) goSection(i); }

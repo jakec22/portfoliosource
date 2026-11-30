@@ -43,7 +43,7 @@ There are two views. Switch between them at the top left:
 - **Performance:** the song title and current section in large type, plus the time left in the song. Below them is the song bar: tap a section on it to go there. A thin bar shows progress through the current section, and the next song is shown at the bottom.
 - **Setlist:** the songs in play order with their lengths. The current song expands to show its sections. Use the arrow on any song to open it. Tap a song or section to go there.
 
-The bar along the bottom has the gear menu, then **Restart** (press it at the start of a song to go to the previous song), **Play/Stop**, **Next song** and **Loop** (loops the current section). It also shows what's queued (tap to cancel) and the bar/beat. A queued song or section blinks until it starts, and tapping it again cancels it.
+The bar along the bottom has the gear menu, then **Back**, which queues a return to the start of the current song (Quantized mode jumps straight away). Press it again while that's queued, or when stopped at a song's start, to go to the previous song, **Play/Stop**, **Next song** and **Loop** (loops the current section). It also shows what's queued (tap to cancel) and the bar/beat. A queued song or section blinks until it starts, and tapping it again cancels it.
 
 Everything else is in the **gear menu**:
 - **Jump mode:**
