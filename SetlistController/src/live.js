@@ -47,6 +47,8 @@ class LiveBridge extends EventEmitter {
     this.mixHold = {}; // 'track:prop' -> ms; ignore Live's echo while a fader is being moved
     this.mixerOpenUntil = 0; // someone has the Mixer tab open: check more often
     this.meters = []; // track index -> output level 0–1 (Live's meter scale), sent as 'meters' events
+    this.masterMeter = 0;
+    this.masterProbeAt = 0; // without the add-on, ask about the master only every 30 s (keeps Live's log quiet)
     this.state = {
       connected: false,
       playing: false,
@@ -75,7 +77,9 @@ class LiveBridge extends EventEmitter {
       countdown: null,
       // Mixer: every track in the Live set (index = Live's track number).
       // volume 0–1 (0.85 = 0 dB, like Live's fader), pan -1–1, mute/solo booleans.
-      mixer: { tracks: [] },
+      // master: Live's master track. AbletonOSC only reaches it with the small
+      // add-on (npm run patch-abletonosc); until it answers, available is false.
+      mixer: { tracks: [], master: { available: false, volume: null, pan: null } },
       // Planning Center Services LIVE, for display only (see pco-live.js).
       pcoFollow: true,
       pcoLive: { status: 'off', current: null, next: null },
@@ -121,11 +125,16 @@ class LiveBridge extends EventEmitter {
         // then send out the last readings (one small 'meters' event, not the whole state).
         every(100, () => {
           if (Date.now() >= this.mixerOpenUntil) {
-            if (this.meters.some((v) => v > 0)) { this.meters = this.meters.map(() => 0); this.emit('meters', this.meters); }
+            if (this.meters.some((v) => v > 0) || this.masterMeter > 0) {
+              this.meters = this.meters.map(() => 0);
+              this.masterMeter = 0;
+              this.emit('meters', { tracks: this.meters, master: 0 });
+            }
             return;
           }
           for (const t of this.state.mixer.tracks) this.send('/live/track/get/output_meter_level', [t.index]);
-          this.emit('meters', this.meters.slice(0, this.state.mixer.tracks.length));
+          if (this.state.mixer.master.available) this.send('/live/track/get/output_meter_level', ['master']);
+          this.emit('meters', { tracks: this.meters.slice(0, this.state.mixer.tracks.length), master: this.masterMeter });
         });
         let mixTick = 0;
         every(1000, () => {
@@ -221,13 +230,24 @@ class LiveBridge extends EventEmitter {
         break;
       }
       case '/live/track/get/output_meter_level':
-        if (typeof args[0] === 'number') this.meters[args[0]] = Math.max(0, Math.min(1, Number(args[1]) || 0));
+        if (args[0] === 'master') this.masterMeter = Math.max(0, Math.min(1, Number(args[1]) || 0));
+        else if (typeof args[0] === 'number') this.meters[args[0]] = Math.max(0, Math.min(1, Number(args[1]) || 0));
         return; // no state change: sent separately as 'meters'
       case '/live/track/get/volume':
       case '/live/track/get/panning':
       case '/live/track/get/mute':
       case '/live/track/get/solo':
       case '/live/track/get/color': {
+        if (args[0] === 'master') {
+          const prop = { volume: 'volume', panning: 'pan' }[address.split('/').pop()];
+          if (!prop) return;
+          const m = s.mixer.master;
+          const first = !m.available;
+          if (!first && (this.mixHold[`master:${prop}`] || 0) > Date.now()) break;
+          s.mixer.master = { ...m, available: true, [prop]: Number(args[1]) };
+          if (first) { this._listenMaster(); this.send('/live/track/get/panning', ['master']); }
+          break;
+        }
         const t = s.mixer.tracks[args[0]];
         const prop = { volume: 'volume', panning: 'pan', mute: 'mute', solo: 'solo', color: 'color' }[address.split('/').pop()];
         if (!t || (this.mixHold[`${args[0]}:${prop}`] || 0) > Date.now()) break;
@@ -365,6 +385,7 @@ class LiveBridge extends EventEmitter {
     const same = old.length === names.length && old.every((t, i) => t.name === names[i]);
     if (same) return;
     s.mixer = {
+      ...s.mixer,
       tracks: names.map((name, index) => {
         const was = old[index] && old[index].name === name ? old[index] : null;
         return was || { index, name: String(name), color: null, volume: null, pan: null, mute: null, solo: null };
@@ -381,7 +402,18 @@ class LiveBridge extends EventEmitter {
     }
   }
 
+  _listenMaster() {
+    for (const p of ['volume', 'panning']) this.send(`/live/track/start_listen/${p}`, ['master']);
+  }
+
   _pollMixer(withColor) {
+    // The master: read it once it has answered; until then just ask now and then.
+    if (this.state.mixer.master.available) {
+      for (const p of ['volume', 'panning']) this.send(`/live/track/get/${p}`, ['master']);
+    } else if (Date.now() - this.masterProbeAt > 30000) {
+      this.masterProbeAt = Date.now();
+      this.send('/live/track/get/volume', ['master']);
+    }
     for (const t of this.state.mixer.tracks) {
       for (const p of ['volume', 'panning', 'mute', 'solo']) this.send(`/live/track/get/${p}`, [t.index]);
       if (withColor || t.color === null) this.send('/live/track/get/color', [t.index]);
@@ -993,7 +1025,26 @@ class LiveBridge extends EventEmitter {
         this.mixerOpenUntil = Date.now() + 5000;
         this._pollMixer();
         return;
-      case 'setTrack': { // { track, volume?, pan?, mute?, solo? }
+      case 'setTrack': { // { track, volume?, pan?, mute?, solo? }  track: index or 'master'
+        if (cmd.track === 'master') {
+          const m = s.mixer.master;
+          if (!m.available) throw new Error('The master needs the AbletonOSC add-on: on the Mac, run npm run patch-abletonosc, then restart Live.');
+          if (cmd.mute !== undefined || cmd.solo !== undefined) throw new Error('The master has no mute or solo');
+          const next = { ...m };
+          if (cmd.volume !== undefined) {
+            next.volume = Math.min(1, Math.max(0, Number(cmd.volume) || 0));
+            this.send('/live/track/set/volume', ['master', osc.f(next.volume)]);
+            this.mixHold['master:volume'] = Date.now() + 700;
+          }
+          if (cmd.pan !== undefined) {
+            next.pan = Math.min(1, Math.max(-1, Number(cmd.pan) || 0));
+            this.send('/live/track/set/panning', ['master', osc.f(next.pan)]);
+            this.mixHold['master:pan'] = Date.now() + 700;
+          }
+          s.mixer.master = next;
+          this._changed();
+          return;
+        }
         const t = s.mixer.tracks[cmd.track];
         if (!t) throw new Error(`No track ${cmd.track}`);
         const next = { ...t };

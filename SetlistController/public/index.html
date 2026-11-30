@@ -88,6 +88,14 @@
   .fader.moving .cap { background: #fff; }
   .nm { margin: 0 -6px; padding: 9px 6px calc(9px + env(safe-area-inset-bottom, 0px) * 0); min-height: 38px; background: var(--tc, var(--raise)); color: var(--tcText, var(--text)); font-size: 12px; font-weight: 700; text-align: center; line-height: 1.2; overflow-wrap: anywhere; display: grid; place-items: center; }
   .locked .pan, .locked .fader, .locked .ms button { cursor: not-allowed; }
+  /* The master: pinned at the right edge, a little wider, no mute or solo */
+  .strip.master { flex-basis: 92px; position: sticky; right: 0; z-index: 2; margin-left: auto; box-shadow: -14px 0 18px #000; }
+  .strip:has(+ .strip.master) { margin-right: 10px; } /* a gap before the master */
+  .strip.master .ms { visibility: hidden; }
+  .strip.master .nm { --tc: #e9e9e5; --tcText: #111; }
+  .strip.master.off .pan, .strip.master.off .fader { opacity: 0.25; pointer-events: none; }
+  .strip.master .setup { font-family: var(--mono); font-size: 11px; line-height: 1.35; color: var(--dim); text-align: center; padding: 4px 2px; }
+  .strip.master .setup code { color: var(--text); font-size: 10px; overflow-wrap: anywhere; }
   .mixempty { color: var(--dim); padding: 24px var(--gut-r) 24px var(--gut); }
   @media (max-width: 560px) { .strip { flex-basis: 66px; padding: 6px 4px 0; } .fader .cap { width: 38px; margin-left: -19px; } .nm { margin: 0 -4px; } }
 
@@ -1154,7 +1162,7 @@
     $('mixLock').setAttribute('aria-pressed', String(!!prefs.mixLock));
     $('mixLock').textContent = prefs.mixLock ? 'Locked' : 'Lock';
     $('strips').classList.toggle('locked', !!prefs.mixLock);
-    const key = JSON.stringify(list.map((t) => [t.name, t.color]));
+    const key = JSON.stringify([list.map((t) => [t.name, t.color]), !!(s.mixer.master && s.mixer.master.available)]);
     if (key !== mixKey) {
       mixKey = key;
       $('strips').innerHTML = list.length ? list.map((t) => {
@@ -1165,13 +1173,13 @@
           <div class="fader" data-fader tabindex="0" role="slider" aria-label="Volume ${esc(t.name)}" aria-valuemin="0" aria-valuemax="100"><div class="rail"><div class="lvl"></div><div class="unity"></div></div><div class="meter" aria-hidden="true"><i class="mfill"></i><i class="mpeak"></i></div><div class="cap"></div></div>
           <div class="nm" title="${esc(t.name)}">${esc(t.name)}</div>
         </div>`;
-      }).join('') : '<div class="mixempty">No tracks yet. Waiting for Live…</div>';
+      }).join('') + masterStrip(st && st.mixer.master) : '<div class="mixempty">No tracks yet. Waiting for Live…</div>';
     }
     const anySolo = list.some((t) => t.solo);
     $('soloClear').hidden = !anySolo;
     for (const el of $('strips').querySelectorAll('.strip')) {
-      const t = list[Number(el.dataset.t)];
-      if (!t) continue;
+      const t = trackOf(el.dataset.t);
+      if (!t || (el.dataset.t === 'master' && !t.available)) continue;
       const vol = moving[`${t.index}:volume`] ?? t.volume ?? 0;
       const pan = moving[`${t.index}:pan`] ?? t.pan ?? 0;
       el.querySelector('.cap').style.bottom = `${vol * 100}%`;
@@ -1182,6 +1190,7 @@
       bar.style.width = `${Math.abs(pan) * 50}%`;
       el.querySelector('.pan .val').textContent = panText(pan);
       el.querySelector('[data-pan]').setAttribute('aria-valuenow', String(Math.round(pan * 50)));
+      if (el.dataset.t === 'master') continue; // no mute/solo; never dimmed by solo
       el.querySelector('[data-mute]').setAttribute('aria-pressed', String(!!t.mute));
       el.querySelector('[data-solo]').setAttribute('aria-pressed', String(!!t.solo));
       el.classList.toggle('dim', anySolo && !t.solo);
@@ -1190,16 +1199,16 @@
 
   // Level meters: readings arrive ~10×/s; drawn on animation frames with a
   // short fall and a peak line that holds for a second, then drops.
-  let meterIn = [];
-  const meterShow = []; // { v, peak, peakAt }
-  function onMeters(levels) { meterIn = levels; }
+  let meterIn = [], meterMaster = 0;
+  const meterShow = {}; // strip id -> { v, peak, peakAt }
+  function onMeters(levels) { meterIn = levels.t || []; meterMaster = levels.m || 0; }
   function meterLoop() {
     requestAnimationFrame(meterLoop);
     if (prefs.view !== 'mixer') return;
     const now = performance.now();
     for (const el of $('strips').querySelectorAll('.strip')) {
-      const i = Number(el.dataset.t);
-      const target = meterIn[i] || 0;
+      const i = el.dataset.t;
+      const target = (i === 'master' ? meterMaster : meterIn[Number(i)]) || 0;
       const m = meterShow[i] || (meterShow[i] = { v: 0, peak: 0, peakAt: 0 });
       m.v = target >= m.v ? target : Math.max(target, m.v - 0.025); // rise at once, fall smoothly
       if (m.v >= m.peak || now - m.peakAt > 1000) { if (m.v >= m.peak) { m.peak = m.v; m.peakAt = now; } else m.peak = Math.max(m.v, m.peak - 0.02); }
@@ -1212,6 +1221,20 @@
     }
   }
   requestAnimationFrame(meterLoop);
+
+  // A strip's id is a track number, or 'master'.
+  const stripId = (el) => (el.dataset.t === 'master' ? 'master' : Number(el.dataset.t));
+  const trackOf = (id) => (!st ? null : id === 'master' ? st.mixer.master : st.mixer.tracks[Number(id)]);
+  function masterStrip(m) {
+    const on = !!(m && m.available);
+    return `<div class="strip master${on ? '' : ' off'}" data-t="master" style="--tc:#e9e9e5;--tcText:#111">
+      <div class="pan" data-pan tabindex="${on ? 0 : -1}" role="slider" aria-label="Pan Master" aria-valuemin="-50" aria-valuemax="50"><div class="panbar"></div><span class="val">C</span></div>
+      <div class="ms" aria-hidden="true"><button tabindex="-1">M</button><button tabindex="-1">S</button></div>
+      ${on ? '' : '<div class="setup">Master needs the AbletonOSC add-on. On the Mac run <code>npm run patch-abletonosc</code>, then restart Live.</div>'}
+      <div class="fader" data-fader tabindex="${on ? 0 : -1}" role="slider" aria-label="Volume Master" aria-valuemin="0" aria-valuemax="100"><div class="rail"><div class="lvl"></div><div class="unity"></div></div><div class="meter" aria-hidden="true"><i class="mfill"></i><i class="mpeak"></i></div><div class="cap"></div></div>
+      <div class="nm">Master</div>
+    </div>`;
+  }
 
   // Throttled sending while dragging; always sends the last value.
   const lastSent = {};
@@ -1229,9 +1252,9 @@
   $('strips').addEventListener('pointerdown', (e) => {
     const ctl = e.target.closest('[data-fader], [data-pan]');
     if (!ctl || prefs.mixLock || !st) return;
-    const track = Number(ctl.closest('.strip').dataset.t);
-    const t = st.mixer.tracks[track];
-    if (!t) return;
+    const track = stripId(ctl.closest('.strip'));
+    const t = trackOf(track);
+    if (!t || (track === 'master' && !t.available)) return;
     const prop = ctl.matches('[data-fader]') ? 'volume' : 'pan';
     const k = `${track}:${prop}`;
     e.preventDefault();
@@ -1268,7 +1291,7 @@
   $('strips').addEventListener('pointercancel', endMix);
   $('strips').addEventListener('click', (e) => {
     const b = e.target.closest('[data-mute], [data-solo]');
-    if (!b || prefs.mixLock || !st) return;
+    if (!b || prefs.mixLock || !st || b.closest('.master')) return;
     const track = Number(b.closest('.strip').dataset.t);
     const prop = b.matches('[data-mute]') ? 'mute' : 'solo';
     send({ type: 'setTrack', track, [prop]: b.getAttribute('aria-pressed') !== 'true' });
@@ -1277,8 +1300,9 @@
   $('strips').addEventListener('keydown', (e) => {
     const ctl = e.target.closest('[data-fader], [data-pan]');
     if (!ctl || !st) return;
-    const track = Number(ctl.closest('.strip').dataset.t);
-    const t = st.mixer.tracks[track];
+    const track = stripId(ctl.closest('.strip'));
+    const t = trackOf(track);
+    if (!t || (track === 'master' && !t.available)) return;
     const prop = ctl.matches('[data-fader]') ? 'volume' : 'pan';
     const step = e.shiftKey ? 0.05 : 0.01;
     const cur = (prop === 'volume' ? t.volume : t.pan) ?? 0;

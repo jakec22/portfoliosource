@@ -104,6 +104,13 @@ The **Mixer** tab, next to Setlist and Performance, shows a channel strip for ev
 
 Faders and pan move relative to where you touch, so a tap never makes them jump. **Double-tap** a fader to return it to 0 dB, or the pan to centre. On a laptop, click a fader or pan and use the arrow keys (Shift for bigger steps, Home to reset).
 
+**Master:** the master strip sits at the right edge, with pan, a fader and a meter but no mute or solo, like Live's. AbletonOSC can't reach Live's master track on its own, so the strip needs a small add-on to your installed AbletonOSC. Run `npm run patch-abletonosc` once on the Mac, then restart Live.
+- The add-on changes three lines in AbletonOSC's `track.py`, keeps `track.py.orig` as a backup, and does nothing if it's already installed or your AbletonOSC version looks different.
+- `npm run patch-abletonosc -- --undo` puts the original back.
+- If AbletonOSC isn't in the usual Remote Scripts folder, pass its path: `npm run patch-abletonosc -- "/path/to/AbletonOSC"`.
+- Re-run it after updating AbletonOSC. `npm run probe` tells you whether the master is reachable.
+- Without the add-on, the master strip shows how to turn it on and everything else works as normal. The app always asks for the master by name, never as track −1, which older AbletonOSC would treat as your last track.
+
 **Lock** (top right of the Mixer) stops the mixer responding to touches, so a stray hand on stage can't move anything.
 
 Changes go to Live straight away. Changes made in Live show up in the Mixer within about a second: Live reports them as they happen, and the app also checks every track once a second while the Mixer is open (every 10 seconds otherwise). Faders show position, not dB, because AbletonOSC reports the fader position rather than Live's dB reading. Meters use Live's own meter scale (0 to 1), read about 10 times a second, and only while someone has the Mixer open. Levels are sent separately from everything else, so phones on Wi-Fi aren't sent the whole app state ten times a second.
@@ -199,7 +206,7 @@ The tests run the real bridge against the simulator over UDP. They check that qu
   - `{"type":"selectSetlist","name":"…"}`, `{"type":"newSetlist","name":"…"}` (copy of the current one), `{"type":"renameSetlist","to":"…"}`, `{"type":"deleteSetlist"}`
   - `{"type":"setTarget","time":"21:30"}` (or `null`), `{"type":"resetSetTimer"}`
   - `{"type":"addPadSong","title":"…","bpm":72,"sigNum":6,"sigDen":8,"key":"D","length":210}`, `{"type":"updatePadSong","id":"pad:…",…}`, `{"type":"deletePadSong","id":"pad:…"}`
-  - `{"type":"setTrack","track":3,"volume":0.85}` (also `pan` −1 to 1, `mute`, `solo`). `track` is Live's track number, counting from 0.
+  - `{"type":"setTrack","track":3,"volume":0.85}` (also `pan` −1 to 1, `mute`, `solo`). `track` is Live's track number, counting from 0, or `"master"` (volume and pan only).
   - `{"type":"refresh"}` re-reads the locators. They are also re-read every 2 seconds.
 
 `index` is the section's position in `state.sections`, which is sorted by time.

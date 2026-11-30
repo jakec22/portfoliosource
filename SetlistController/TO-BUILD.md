@@ -99,7 +99,10 @@ Decided: PCO Live **only displays**. It never advances, queues or stops anything
 - [ ] **[check]** With your real track count (stems, groups, returns): the strips are in the right order and labelled correctly. Group tracks appear as their own strip; return tracks and the master aren't included yet.
 - [x] **[code]** Level meters beside each fader (sage / amber / red, peak hold), read about 10 times a second while the Mixer is open.
 - [ ] **[check]** With Live playing: meters move with the music, drop to zero when a track is muted, and don't make Live sluggish with your full track count. Report it if Live's interface stutters while the Mixer is open.
-- [ ] **[code]** Next, if wanted: stereo (left/right) meters, return tracks and master, hiding tracks you don't mix (Click, Pads), and per-device mixes.
+- [x] **[code]** Master strip (pan, fader, meter), pinned at the right edge. It needs the AbletonOSC add-on.
+- [ ] **[you]** Run `npm run patch-abletonosc` on the Mac, restart Live, then `npm run probe`. It should say "Master track: volume …".
+- [ ] **[check]** The master fader and pan move Live's master, and its meter follows the output.
+- [ ] **[code]** Next, if wanted: stereo (left/right) meters, return tracks, hiding tracks you don't mix (Click, Pads), and per-device mixes.
 
 ---
 

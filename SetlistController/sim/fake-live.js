@@ -30,7 +30,9 @@ const COUNT_IN_SET = {
 };
 
 // ignoreSetTime: behave like a Live that ignores direct playhead moves (for testing the fallback).
-function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 4, log = false, cues = DEMO_SET.cues, songLength = DEMO_SET.songLength, ignoreSetTime = false } = {}) {
+// masterAddon: behave like AbletonOSC with the "master" add-on (npm run patch-abletonosc).
+// Without it, requests for track "master" get no reply, like real AbletonOSC.
+function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 4, log = false, cues = DEMO_SET.cues, songLength = DEMO_SET.songLength, ignoreSetTime = false, masterAddon = true } = {}) {
   const song = {
     playing: false,
     time: 0,
@@ -64,6 +66,7 @@ function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 
       { name: 'Tracks', color: 0x10a4ee },
     ].map((t) => ({ clips: [], volume: 0.85, panning: 0, mute: 0, solo: 0, ...t })),
     listening: new Set(), // 'track:prop'
+    master: { name: 'Master', volume: 0.85, panning: 0 },
     playingClips: {}, // track index -> clip name
     backToArranger: false,
     events: [], // what the bridge asked for, for tests
@@ -96,7 +99,16 @@ function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 
 
   // A believable output level: moving while playing, silent when stopped, muted,
   // or not soloed while something else is; follows the fader.
+  function trackOf(id) {
+    if (id === 'master') return masterAddon ? song.master : null;
+    return song.tracks[id];
+  }
+
   function meterOf(i) {
+    if (i === 'master') {
+      const loudest = Math.max(0, ...song.tracks.map((_, k) => meterOf(k)));
+      return Math.min(1, loudest * Math.pow(song.master.volume / 0.85, 2));
+    }
     const t = song.tracks[i];
     const anySolo = song.tracks.some((x) => x.solo);
     if (!song.playing || t.mute || (anySolo && !t.solo)) return 0;
@@ -107,7 +119,7 @@ function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 
 
   // Change a track's mixer value (as if done in Live) and tell any listener.
   function setTrack(i, prop, v) {
-    const t = song.tracks[i];
+    const t = trackOf(i);
     if (!t) return;
     t[prop] = v;
     if (song.listening.has(`${i}:${prop}`)) reply(`/live/track/get/${prop}`, [i, prop === 'volume' || prop === 'panning' ? osc.f(v) : v]);
@@ -127,15 +139,15 @@ function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 
       if (address === '/live/test') { reply('/live/test', ['ok']); continue; }
       // Track mixer: get / set / start_listen for volume, panning, mute, solo (+ get color)
       if (address === '/live/track/get/output_meter_level') {
-        const t = song.tracks[args[0]];
+        const t = trackOf(args[0]);
         if (t) reply(address, [args[0], osc.f(meterOf(args[0]))]);
         continue;
       }
       const tm = address.match(/^\/live\/track\/(get|set|start_listen)\/(volume|panning|mute|solo|color)$/);
       if (tm) {
         const [, verb, prop] = tm;
-        const t = song.tracks[args[0]];
-        if (!t) continue;
+        const t = trackOf(args[0]);
+        if (!t || (args[0] === 'master' && !(prop in t))) continue; // the master has no mute/solo/color
         if (verb === 'get') reply(address, [args[0], prop === 'volume' || prop === 'panning' ? osc.f(t[prop]) : t[prop]]);
         else if (verb === 'set') { setTrack(args[0], prop, prop === 'mute' || prop === 'solo' ? (args[1] ? 1 : 0) : args[1]); song.events.push(['track', t.name, prop, args[1]]); }
         else song.listening.add(`${args[0]}:${prop}`);
@@ -225,5 +237,5 @@ function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 
 module.exports = { createFakeLive, DEMO_SET, COUNT_IN_SET };
 
 if (require.main === module) {
-  createFakeLive({ log: true, ...COUNT_IN_SET }).then(() => console.log('Fake Live listening on UDP 11000 (3 songs with count-ins, 120 BPM, 1 bar quantization)'));
+  createFakeLive({ log: true, masterAddon: process.env.MASTER_ADDON !== '0', ...COUNT_IN_SET }).then(() => console.log('Fake Live listening on UDP 11000 (3 songs with count-ins, 120 BPM, 1 bar quantization)'));
 }

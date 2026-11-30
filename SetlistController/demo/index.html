@@ -83,6 +83,14 @@
   .fader.moving .cap { background: #fff; }
   .nm { margin: 0 -6px; padding: 9px 6px calc(9px + env(safe-area-inset-bottom, 0px) * 0); min-height: 38px; background: var(--tc, var(--raise)); color: var(--tcText, var(--text)); font-size: 12px; font-weight: 700; text-align: center; line-height: 1.2; overflow-wrap: anywhere; display: grid; place-items: center; }
   .locked .pan, .locked .fader, .locked .ms button { cursor: not-allowed; }
+  /* The master: pinned at the right edge, a little wider, no mute or solo */
+  .strip.master { flex-basis: 92px; position: sticky; right: 0; z-index: 2; margin-left: auto; box-shadow: -14px 0 18px #000; }
+  .strip:has(+ .strip.master) { margin-right: 10px; } /* a gap before the master */
+  .strip.master .ms { visibility: hidden; }
+  .strip.master .nm { --tc: #e9e9e5; --tcText: #111; }
+  .strip.master.off .pan, .strip.master.off .fader { opacity: 0.25; pointer-events: none; }
+  .strip.master .setup { font-family: var(--mono); font-size: 11px; line-height: 1.35; color: var(--dim); text-align: center; padding: 4px 2px; }
+  .strip.master .setup code { color: var(--text); font-size: 10px; overflow-wrap: anywhere; }
   .mixempty { color: var(--dim); padding: 24px var(--gut-r) 24px var(--gut); }
   @media (max-width: 560px) { .strip { flex-basis: 66px; padding: 6px 4px 0; } .fader .cap { width: 38px; margin-left: -19px; } .nm { margin: 0 -4px; } }
 
@@ -909,6 +917,8 @@ class LiveBridge extends EventEmitter {
     this.mixHold = {}; // 'track:prop' -> ms; ignore Live's echo while a fader is being moved
     this.mixerOpenUntil = 0; // someone has the Mixer tab open: check more often
     this.meters = []; // track index -> output level 0–1 (Live's meter scale), sent as 'meters' events
+    this.masterMeter = 0;
+    this.masterProbeAt = 0; // without the add-on, ask about the master only every 30 s (keeps Live's log quiet)
     this.state = {
       connected: false,
       playing: false,
@@ -937,7 +947,9 @@ class LiveBridge extends EventEmitter {
       countdown: null,
       // Mixer: every track in the Live set (index = Live's track number).
       // volume 0–1 (0.85 = 0 dB, like Live's fader), pan -1–1, mute/solo booleans.
-      mixer: { tracks: [] },
+      // master: Live's master track. AbletonOSC only reaches it with the small
+      // add-on (npm run patch-abletonosc); until it answers, available is false.
+      mixer: { tracks: [], master: { available: false, volume: null, pan: null } },
       // Planning Center Services LIVE, for display only (see pco-live.js).
       pcoFollow: true,
       pcoLive: { status: 'off', current: null, next: null },
@@ -983,11 +995,16 @@ class LiveBridge extends EventEmitter {
         // then send out the last readings (one small 'meters' event, not the whole state).
         every(100, () => {
           if (Date.now() >= this.mixerOpenUntil) {
-            if (this.meters.some((v) => v > 0)) { this.meters = this.meters.map(() => 0); this.emit('meters', this.meters); }
+            if (this.meters.some((v) => v > 0) || this.masterMeter > 0) {
+              this.meters = this.meters.map(() => 0);
+              this.masterMeter = 0;
+              this.emit('meters', { tracks: this.meters, master: 0 });
+            }
             return;
           }
           for (const t of this.state.mixer.tracks) this.send('/live/track/get/output_meter_level', [t.index]);
-          this.emit('meters', this.meters.slice(0, this.state.mixer.tracks.length));
+          if (this.state.mixer.master.available) this.send('/live/track/get/output_meter_level', ['master']);
+          this.emit('meters', { tracks: this.meters.slice(0, this.state.mixer.tracks.length), master: this.masterMeter });
         });
         let mixTick = 0;
         every(1000, () => {
@@ -1083,13 +1100,24 @@ class LiveBridge extends EventEmitter {
         break;
       }
       case '/live/track/get/output_meter_level':
-        if (typeof args[0] === 'number') this.meters[args[0]] = Math.max(0, Math.min(1, Number(args[1]) || 0));
+        if (args[0] === 'master') this.masterMeter = Math.max(0, Math.min(1, Number(args[1]) || 0));
+        else if (typeof args[0] === 'number') this.meters[args[0]] = Math.max(0, Math.min(1, Number(args[1]) || 0));
         return; // no state change: sent separately as 'meters'
       case '/live/track/get/volume':
       case '/live/track/get/panning':
       case '/live/track/get/mute':
       case '/live/track/get/solo':
       case '/live/track/get/color': {
+        if (args[0] === 'master') {
+          const prop = { volume: 'volume', panning: 'pan' }[address.split('/').pop()];
+          if (!prop) return;
+          const m = s.mixer.master;
+          const first = !m.available;
+          if (!first && (this.mixHold[`master:${prop}`] || 0) > Date.now()) break;
+          s.mixer.master = { ...m, available: true, [prop]: Number(args[1]) };
+          if (first) { this._listenMaster(); this.send('/live/track/get/panning', ['master']); }
+          break;
+        }
         const t = s.mixer.tracks[args[0]];
         const prop = { volume: 'volume', panning: 'pan', mute: 'mute', solo: 'solo', color: 'color' }[address.split('/').pop()];
         if (!t || (this.mixHold[`${args[0]}:${prop}`] || 0) > Date.now()) break;
@@ -1227,6 +1255,7 @@ class LiveBridge extends EventEmitter {
     const same = old.length === names.length && old.every((t, i) => t.name === names[i]);
     if (same) return;
     s.mixer = {
+      ...s.mixer,
       tracks: names.map((name, index) => {
         const was = old[index] && old[index].name === name ? old[index] : null;
         return was || { index, name: String(name), color: null, volume: null, pan: null, mute: null, solo: null };
@@ -1243,7 +1272,18 @@ class LiveBridge extends EventEmitter {
     }
   }
 
+  _listenMaster() {
+    for (const p of ['volume', 'panning']) this.send(`/live/track/start_listen/${p}`, ['master']);
+  }
+
   _pollMixer(withColor) {
+    // The master: read it once it has answered; until then just ask now and then.
+    if (this.state.mixer.master.available) {
+      for (const p of ['volume', 'panning']) this.send(`/live/track/get/${p}`, ['master']);
+    } else if (Date.now() - this.masterProbeAt > 30000) {
+      this.masterProbeAt = Date.now();
+      this.send('/live/track/get/volume', ['master']);
+    }
     for (const t of this.state.mixer.tracks) {
       for (const p of ['volume', 'panning', 'mute', 'solo']) this.send(`/live/track/get/${p}`, [t.index]);
       if (withColor || t.color === null) this.send('/live/track/get/color', [t.index]);
@@ -1855,7 +1895,26 @@ class LiveBridge extends EventEmitter {
         this.mixerOpenUntil = Date.now() + 5000;
         this._pollMixer();
         return;
-      case 'setTrack': { // { track, volume?, pan?, mute?, solo? }
+      case 'setTrack': { // { track, volume?, pan?, mute?, solo? }  track: index or 'master'
+        if (cmd.track === 'master') {
+          const m = s.mixer.master;
+          if (!m.available) throw new Error('The master needs the AbletonOSC add-on: on the Mac, run npm run patch-abletonosc, then restart Live.');
+          if (cmd.mute !== undefined || cmd.solo !== undefined) throw new Error('The master has no mute or solo');
+          const next = { ...m };
+          if (cmd.volume !== undefined) {
+            next.volume = Math.min(1, Math.max(0, Number(cmd.volume) || 0));
+            this.send('/live/track/set/volume', ['master', osc.f(next.volume)]);
+            this.mixHold['master:volume'] = Date.now() + 700;
+          }
+          if (cmd.pan !== undefined) {
+            next.pan = Math.min(1, Math.max(-1, Number(cmd.pan) || 0));
+            this.send('/live/track/set/panning', ['master', osc.f(next.pan)]);
+            this.mixHold['master:pan'] = Date.now() + 700;
+          }
+          s.mixer.master = next;
+          this._changed();
+          return;
+        }
         const t = s.mixer.tracks[cmd.track];
         if (!t) throw new Error(`No track ${cmd.track}`);
         const next = { ...t };
@@ -2294,7 +2353,9 @@ const COUNT_IN_SET = {
 };
 
 // ignoreSetTime: behave like a Live that ignores direct playhead moves (for testing the fallback).
-function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 4, log = false, cues = DEMO_SET.cues, songLength = DEMO_SET.songLength, ignoreSetTime = false } = {}) {
+// masterAddon: behave like AbletonOSC with the "master" add-on (npm run patch-abletonosc).
+// Without it, requests for track "master" get no reply, like real AbletonOSC.
+function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 4, log = false, cues = DEMO_SET.cues, songLength = DEMO_SET.songLength, ignoreSetTime = false, masterAddon = true } = {}) {
   const song = {
     playing: false,
     time: 0,
@@ -2328,6 +2389,7 @@ function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 
       { name: 'Tracks', color: 0x10a4ee },
     ].map((t) => ({ clips: [], volume: 0.85, panning: 0, mute: 0, solo: 0, ...t })),
     listening: new Set(), // 'track:prop'
+    master: { name: 'Master', volume: 0.85, panning: 0 },
     playingClips: {}, // track index -> clip name
     backToArranger: false,
     events: [], // what the bridge asked for, for tests
@@ -2360,7 +2422,16 @@ function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 
 
   // A believable output level: moving while playing, silent when stopped, muted,
   // or not soloed while something else is; follows the fader.
+  function trackOf(id) {
+    if (id === 'master') return masterAddon ? song.master : null;
+    return song.tracks[id];
+  }
+
   function meterOf(i) {
+    if (i === 'master') {
+      const loudest = Math.max(0, ...song.tracks.map((_, k) => meterOf(k)));
+      return Math.min(1, loudest * Math.pow(song.master.volume / 0.85, 2));
+    }
     const t = song.tracks[i];
     const anySolo = song.tracks.some((x) => x.solo);
     if (!song.playing || t.mute || (anySolo && !t.solo)) return 0;
@@ -2371,7 +2442,7 @@ function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 
 
   // Change a track's mixer value (as if done in Live) and tell any listener.
   function setTrack(i, prop, v) {
-    const t = song.tracks[i];
+    const t = trackOf(i);
     if (!t) return;
     t[prop] = v;
     if (song.listening.has(`${i}:${prop}`)) reply(`/live/track/get/${prop}`, [i, prop === 'volume' || prop === 'panning' ? osc.f(v) : v]);
@@ -2391,15 +2462,15 @@ function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 
       if (address === '/live/test') { reply('/live/test', ['ok']); continue; }
       // Track mixer: get / set / start_listen for volume, panning, mute, solo (+ get color)
       if (address === '/live/track/get/output_meter_level') {
-        const t = song.tracks[args[0]];
+        const t = trackOf(args[0]);
         if (t) reply(address, [args[0], osc.f(meterOf(args[0]))]);
         continue;
       }
       const tm = address.match(/^\/live\/track\/(get|set|start_listen)\/(volume|panning|mute|solo|color)$/);
       if (tm) {
         const [, verb, prop] = tm;
-        const t = song.tracks[args[0]];
-        if (!t) continue;
+        const t = trackOf(args[0]);
+        if (!t || (args[0] === 'master' && !(prop in t))) continue; // the master has no mute/solo/color
         if (verb === 'get') reply(address, [args[0], prop === 'volume' || prop === 'panning' ? osc.f(t[prop]) : t[prop]]);
         else if (verb === 'set') { setTrack(args[0], prop, prop === 'mute' || prop === 'solo' ? (args[1] ? 1 : 0) : args[1]); song.events.push(['track', t.name, prop, args[1]]); }
         else song.listening.add(`${args[0]}:${prop}`);
@@ -2489,7 +2560,7 @@ function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 
 module.exports = { createFakeLive, DEMO_SET, COUNT_IN_SET };
 
 if (require.main === module) {
-  createFakeLive({ log: true, ...COUNT_IN_SET }).then(() => console.log('Fake Live listening on UDP 11000 (3 songs with count-ins, 120 BPM, 1 bar quantization)'));
+  createFakeLive({ log: true, masterAddon: process.env.MASTER_ADDON !== '0', ...COUNT_IN_SET }).then(() => console.log('Fake Live listening on UDP 11000 (3 songs with count-ins, 120 BPM, 1 bar quantization)'));
 }
 
 });
@@ -2516,7 +2587,7 @@ window.SETLIST_TRANSPORT = {
   pco: (method, route, query, body) => ready.then(() => pcoHandle(method, route, query || {}, body || {})),
   send: (cmd) => ready.then(() => { try { bridge.command(cmd); return { ok: true }; } catch (e) { return { ok: false, error: e.message }; } }),
   subscribe(onState, onError, onMeters) {
-    if (onMeters) bridge.on('meters', (m) => onMeters(m.slice()));
+    if (onMeters) bridge.on('meters', (m) => onMeters({ t: m.tracks.slice(), m: m.master }));
     let queued = false;
     bridge.on('state', () => {
       if (queued) return;
@@ -3185,7 +3256,7 @@ ready.then(() => {
     $('mixLock').setAttribute('aria-pressed', String(!!prefs.mixLock));
     $('mixLock').textContent = prefs.mixLock ? 'Locked' : 'Lock';
     $('strips').classList.toggle('locked', !!prefs.mixLock);
-    const key = JSON.stringify(list.map((t) => [t.name, t.color]));
+    const key = JSON.stringify([list.map((t) => [t.name, t.color]), !!(s.mixer.master && s.mixer.master.available)]);
     if (key !== mixKey) {
       mixKey = key;
       $('strips').innerHTML = list.length ? list.map((t) => {
@@ -3196,13 +3267,13 @@ ready.then(() => {
           <div class="fader" data-fader tabindex="0" role="slider" aria-label="Volume ${esc(t.name)}" aria-valuemin="0" aria-valuemax="100"><div class="rail"><div class="lvl"></div><div class="unity"></div></div><div class="meter" aria-hidden="true"><i class="mfill"></i><i class="mpeak"></i></div><div class="cap"></div></div>
           <div class="nm" title="${esc(t.name)}">${esc(t.name)}</div>
         </div>`;
-      }).join('') : '<div class="mixempty">No tracks yet. Waiting for Live…</div>';
+      }).join('') + masterStrip(st && st.mixer.master) : '<div class="mixempty">No tracks yet. Waiting for Live…</div>';
     }
     const anySolo = list.some((t) => t.solo);
     $('soloClear').hidden = !anySolo;
     for (const el of $('strips').querySelectorAll('.strip')) {
-      const t = list[Number(el.dataset.t)];
-      if (!t) continue;
+      const t = trackOf(el.dataset.t);
+      if (!t || (el.dataset.t === 'master' && !t.available)) continue;
       const vol = moving[`${t.index}:volume`] ?? t.volume ?? 0;
       const pan = moving[`${t.index}:pan`] ?? t.pan ?? 0;
       el.querySelector('.cap').style.bottom = `${vol * 100}%`;
@@ -3213,6 +3284,7 @@ ready.then(() => {
       bar.style.width = `${Math.abs(pan) * 50}%`;
       el.querySelector('.pan .val').textContent = panText(pan);
       el.querySelector('[data-pan]').setAttribute('aria-valuenow', String(Math.round(pan * 50)));
+      if (el.dataset.t === 'master') continue; // no mute/solo; never dimmed by solo
       el.querySelector('[data-mute]').setAttribute('aria-pressed', String(!!t.mute));
       el.querySelector('[data-solo]').setAttribute('aria-pressed', String(!!t.solo));
       el.classList.toggle('dim', anySolo && !t.solo);
@@ -3221,16 +3293,16 @@ ready.then(() => {
 
   // Level meters: readings arrive ~10×/s; drawn on animation frames with a
   // short fall and a peak line that holds for a second, then drops.
-  let meterIn = [];
-  const meterShow = []; // { v, peak, peakAt }
-  function onMeters(levels) { meterIn = levels; }
+  let meterIn = [], meterMaster = 0;
+  const meterShow = {}; // strip id -> { v, peak, peakAt }
+  function onMeters(levels) { meterIn = levels.t || []; meterMaster = levels.m || 0; }
   function meterLoop() {
     requestAnimationFrame(meterLoop);
     if (prefs.view !== 'mixer') return;
     const now = performance.now();
     for (const el of $('strips').querySelectorAll('.strip')) {
-      const i = Number(el.dataset.t);
-      const target = meterIn[i] || 0;
+      const i = el.dataset.t;
+      const target = (i === 'master' ? meterMaster : meterIn[Number(i)]) || 0;
       const m = meterShow[i] || (meterShow[i] = { v: 0, peak: 0, peakAt: 0 });
       m.v = target >= m.v ? target : Math.max(target, m.v - 0.025); // rise at once, fall smoothly
       if (m.v >= m.peak || now - m.peakAt > 1000) { if (m.v >= m.peak) { m.peak = m.v; m.peakAt = now; } else m.peak = Math.max(m.v, m.peak - 0.02); }
@@ -3243,6 +3315,20 @@ ready.then(() => {
     }
   }
   requestAnimationFrame(meterLoop);
+
+  // A strip's id is a track number, or 'master'.
+  const stripId = (el) => (el.dataset.t === 'master' ? 'master' : Number(el.dataset.t));
+  const trackOf = (id) => (!st ? null : id === 'master' ? st.mixer.master : st.mixer.tracks[Number(id)]);
+  function masterStrip(m) {
+    const on = !!(m && m.available);
+    return `<div class="strip master${on ? '' : ' off'}" data-t="master" style="--tc:#e9e9e5;--tcText:#111">
+      <div class="pan" data-pan tabindex="${on ? 0 : -1}" role="slider" aria-label="Pan Master" aria-valuemin="-50" aria-valuemax="50"><div class="panbar"></div><span class="val">C</span></div>
+      <div class="ms" aria-hidden="true"><button tabindex="-1">M</button><button tabindex="-1">S</button></div>
+      ${on ? '' : '<div class="setup">Master needs the AbletonOSC add-on. On the Mac run <code>npm run patch-abletonosc</code>, then restart Live.</div>'}
+      <div class="fader" data-fader tabindex="${on ? 0 : -1}" role="slider" aria-label="Volume Master" aria-valuemin="0" aria-valuemax="100"><div class="rail"><div class="lvl"></div><div class="unity"></div></div><div class="meter" aria-hidden="true"><i class="mfill"></i><i class="mpeak"></i></div><div class="cap"></div></div>
+      <div class="nm">Master</div>
+    </div>`;
+  }
 
   // Throttled sending while dragging; always sends the last value.
   const lastSent = {};
@@ -3260,9 +3346,9 @@ ready.then(() => {
   $('strips').addEventListener('pointerdown', (e) => {
     const ctl = e.target.closest('[data-fader], [data-pan]');
     if (!ctl || prefs.mixLock || !st) return;
-    const track = Number(ctl.closest('.strip').dataset.t);
-    const t = st.mixer.tracks[track];
-    if (!t) return;
+    const track = stripId(ctl.closest('.strip'));
+    const t = trackOf(track);
+    if (!t || (track === 'master' && !t.available)) return;
     const prop = ctl.matches('[data-fader]') ? 'volume' : 'pan';
     const k = `${track}:${prop}`;
     e.preventDefault();
@@ -3299,7 +3385,7 @@ ready.then(() => {
   $('strips').addEventListener('pointercancel', endMix);
   $('strips').addEventListener('click', (e) => {
     const b = e.target.closest('[data-mute], [data-solo]');
-    if (!b || prefs.mixLock || !st) return;
+    if (!b || prefs.mixLock || !st || b.closest('.master')) return;
     const track = Number(b.closest('.strip').dataset.t);
     const prop = b.matches('[data-mute]') ? 'mute' : 'solo';
     send({ type: 'setTrack', track, [prop]: b.getAttribute('aria-pressed') !== 'true' });
@@ -3308,8 +3394,9 @@ ready.then(() => {
   $('strips').addEventListener('keydown', (e) => {
     const ctl = e.target.closest('[data-fader], [data-pan]');
     if (!ctl || !st) return;
-    const track = Number(ctl.closest('.strip').dataset.t);
-    const t = st.mixer.tracks[track];
+    const track = stripId(ctl.closest('.strip'));
+    const t = trackOf(track);
+    if (!t || (track === 'master' && !t.available)) return;
     const prop = ctl.matches('[data-fader]') ? 'volume' : 'pan';
     const step = e.shiftKey ? 0.05 : 0.01;
     const cur = (prop === 'volume' ? t.volume : t.pan) ?? 0;

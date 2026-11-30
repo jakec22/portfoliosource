@@ -100,6 +100,13 @@ sock.bind(Number(process.env.LISTEN_PORT || 11001), async () => {
     say(ok, `Mixer, track 1 "${names[0]}": ${ok ? `volume ${Number(got.volume).toFixed(2)}, pan ${Number(got.panning).toFixed(2)}, mute ${got.mute ? 'on' : 'off'}, solo ${got.solo ? 'on' : 'off'}` : `no reply for ${Object.keys(got).filter((k) => got[k] === undefined).join(', ')}`}`);
   }
 
+  // The master: only reachable with the add-on (npm run patch-abletonosc).
+  replies.length = 0;
+  send('/live/track/get/volume', ['master']);
+  await wait(400);
+  const mr = replies.find((x) => x.address === '/live/track/get/volume' && x.args[0] === 'master');
+  say(!!mr, mr ? `Master track: volume ${Number(mr.args[1]).toFixed(2)} (add-on installed)` : 'Master track not reachable. For the master strip, run: npm run patch-abletonosc, then restart Live');
+
   console.log('\nCopy these lines into the chat if something shows ✗.');
   sock.close();
 });

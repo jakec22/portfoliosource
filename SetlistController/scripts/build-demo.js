@@ -96,7 +96,7 @@ window.SETLIST_TRANSPORT = {
   pco: (method, route, query, body) => ready.then(() => pcoHandle(method, route, query || {}, body || {})),
   send: (cmd) => ready.then(() => { try { bridge.command(cmd); return { ok: true }; } catch (e) { return { ok: false, error: e.message }; } }),
   subscribe(onState, onError, onMeters) {
-    if (onMeters) bridge.on('meters', (m) => onMeters(m.slice()));
+    if (onMeters) bridge.on('meters', (m) => onMeters({ t: m.tracks.slice(), m: m.master }));
     let queued = false;
     bridge.on('state', () => {
       if (queued) return;
