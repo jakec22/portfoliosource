@@ -38,6 +38,10 @@ The **Setlist** panel shows the songs in play order. Tap **Edit** to:
 - skip a song for tonight.
 - write notes that show large on the Perform screen (capo, who counts in, cues).
 
+### Multiple setlists
+
+Tap the setlist name at the top of the Setlist view to switch setlists, make a new one (a copy of the current setlist), or rename or delete the current one. Each setlist has its own song order, skips, end-of-song choices and an optional **must end by** time. Song notes are shared by every setlist. Older `setlist.json` files are converted automatically into a setlist called "Main".
+
 These settings are saved to `setlist.json` next to the code. Set `SETLIST_FILE` to keep a different file per show. The link is the song title, so renaming a song in Live creates a new setlist entry at the end of the list. The old entry's notes stay in the file, and renaming it back brings them back.
 
 ### On stage
@@ -48,6 +52,11 @@ There are two views. Switch between them at the top left:
 
 The bar along the bottom has the gear menu, then **Back**, which queues a return to the start of the current song (Quantized mode jumps straight away). Press it again while that's queued, or when stopped at a song's start, to go to the previous song), **Restart** (↺: jumps to the song's first beat immediately, playing or stopped, and releases any loop or queued jump, **Play/Stop**, **Next song** and **Loop** (loops the current section). It also shows what's queued (tap to cancel) and the bar/beat. A queued song or section blinks until it starts, and tapping it again cancels it.
 
+The top bar shows:
+- **Beat flash:** dots that light up on each beat, with the first beat of the bar in green. A larger version sits above the song title in the Performance view. You can turn it off in the gear menu.
+- **Set timer and clock:** time since the first Play of the set, time left in the set (the rest of this song plus every song still to come, skipped songs excluded) and the time of day. With a **must end by** time set, it also shows how far over (red, `+`) or under (green, `−`) the set is projected to finish. Reset the set timer from the setlist menu.
+- **Jump to song** (🔍, or `⌘K` / `Ctrl+K` / `/`): type part of a title, then press Enter or tap. It follows the jump mode: while playing, the song is queued, and when stopped it's set up ready to play.
+
 Everything else is in the **gear menu**:
 - **Jump mode:**
   - *Dynamic* (default): songs change at the end of the song, sections at the end of the section.
@@ -56,7 +65,7 @@ Everything else is in the **gear menu**:
 - **Auto-expand current song**, **Show both views** (setlist beside performance on wide screens), and **Lock**, which ignores taps on songs and sections.
 - **Edit setlist:** reorder songs, skip a song, write notes, and choose what happens at the end of each song.
 
-**Laptop keys:** `Space` play/stop, `→` / `Page Down` next song, `←` / `Page Up` restart, `1`–`9` sections, `L` loop, `R` restart song now, `Esc` cancel the queued jump. Most Bluetooth page-turner pedals send arrows or Page Up/Down, so they work as foot switches.
+**Laptop keys:** `Space` play/stop, `→` / `Page Down` next song, `←` / `Page Up` restart, `1`–`9` sections, `L` loop, `R` restart song now, `⌘K` or `/` jump to song, `Esc` cancel the queued jump or close a panel. Most Bluetooth page-turner pedals send arrows or Page Up/Down, so they work as foot switches.
 
 ## Setup
 
@@ -117,6 +126,8 @@ The tests run the real bridge against the simulator over UDP. They check that qu
   - `{"type":"playSong","id":"Glass Harbor","at":"song"}`, `{"type":"nextSong","at":"section"}`, `{"type":"restartSong"}`. `at` is `song` (end of current song, default), `section` or `now`.
   - `{"type":"updateSong","id":"…","notes":"…","skip":false,"after":"stop"|"next"}`
   - `{"type":"moveSong","id":"…","to":0}`
+  - `{"type":"selectSetlist","name":"…"}`, `{"type":"newSetlist","name":"…"}` (copy of the current one), `{"type":"renameSetlist","to":"…"}`, `{"type":"deleteSetlist"}`
+  - `{"type":"setTarget","time":"21:30"}` (or `null`), `{"type":"resetSetTimer"}`
   - `{"type":"refresh"}` re-reads the locators. They are also re-read every 2 seconds.
 
 `index` is the section's position in `state.sections`, which is sorted by time.

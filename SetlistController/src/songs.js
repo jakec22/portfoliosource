@@ -70,29 +70,66 @@ function parseSongs(sections) {
   return songs;
 }
 
+// ---- setlist document -------------------------------------------------------
+// {
+//   version: 2,
+//   active: 'Main',                       name of the setlist in use
+//   notes: { [songId]: 'Capo 2' },        stage notes, shared by every setlist
+//   setlists: [{ name, targetEnd: '21:30' | null, songs: [{ id, skip, after }] }]
+// }
+// Version 1 files ({ songs: [{ id, notes, skip, after }] }) are converted on load.
+
+function normalizeDoc(doc) {
+  if (doc && doc.version === 2 && Array.isArray(doc.setlists) && doc.setlists.length) {
+    const out = { version: 2, active: doc.active, notes: { ...(doc.notes || {}) }, setlists: doc.setlists.map(cleanSetlist) };
+    if (!out.setlists.some((x) => x.name === out.active)) out.active = out.setlists[0].name;
+    return out;
+  }
+  const v1 = (doc && Array.isArray(doc.songs) && doc.songs) || [];
+  const notes = {};
+  for (const e of v1) if (e.notes) notes[e.id] = e.notes;
+  return { version: 2, active: 'Main', notes, setlists: [cleanSetlist({ name: 'Main', songs: v1 })] };
+}
+
+function cleanSetlist(x) {
+  return {
+    name: String(x.name || 'Setlist').slice(0, 60),
+    targetEnd: /^\d{2}:\d{2}$/.test(x.targetEnd || '') ? x.targetEnd : null,
+    songs: (x.songs || []).filter((e) => e && typeof e.id === 'string').map((e) => ({ id: e.id, skip: !!e.skip, after: e.after === 'next' ? 'next' : 'stop' })),
+  };
+}
+
+const activeSetlist = (doc) => doc.setlists.find((x) => x.name === doc.active) || doc.setlists[0];
+
+// Songs from Live, in the active setlist's order, with their options and notes.
 function orderSongs(songs, doc) {
+  doc = normalizeDoc(doc);
+  const list = activeSetlist(doc);
   const byId = new Map(songs.map((s) => [s.id, s]));
   const used = new Set();
   const out = [];
-  for (const e of (doc && doc.songs) || []) {
+  const withNotes = (s, e) => ({ ...s, ...DEFAULTS, ...e, id: s.id, notes: doc.notes[s.id] || '' });
+  for (const e of list.songs) {
     const s = byId.get(e.id);
     if (!s || used.has(e.id)) continue;
     used.add(e.id);
-    out.push({ ...s, notes: e.notes || '', skip: !!e.skip, after: e.after === 'next' ? 'next' : 'stop' });
+    out.push(withNotes(s, { skip: e.skip, after: e.after }));
   }
-  for (const s of songs) if (!used.has(s.id)) out.push({ ...s, ...DEFAULTS });
+  for (const s of songs) if (!used.has(s.id)) out.push(withNotes(s, {}));
   return out;
 }
 
-// Applies fn to the setlist entries (in play order) and returns a new document.
-// Entries for songs that are currently missing from Live are kept, so their
-// notes survive a renamed or deleted locator.
+// Applies fn to the active setlist's entries (in play order) and returns a new
+// document. Entries for songs currently missing from Live are kept, so they come
+// back in place if a locator is renamed back.
 function editSetlist(doc, ordered, fn) {
+  doc = normalizeDoc(doc);
+  const list = activeSetlist(doc);
   const ids = new Set(ordered.map((s) => s.id));
-  const missing = ((doc && doc.songs) || []).filter((e) => !ids.has(e.id));
-  const entries = ordered.map((s) => ({ id: s.id, notes: s.notes, skip: s.skip, after: s.after }));
+  const missing = list.songs.filter((e) => !ids.has(e.id));
+  const entries = ordered.map((s) => ({ id: s.id, skip: s.skip, after: s.after }));
   fn(entries);
-  return { ...(doc || {}), songs: [...entries, ...missing] };
+  return { ...doc, setlists: doc.setlists.map((x) => (x === list ? { ...x, songs: [...entries, ...missing] } : x)) };
 }
 
-module.exports = { parseSongs, orderSongs, editSetlist };
+module.exports = { parseSongs, orderSongs, editSetlist, normalizeDoc, activeSetlist };

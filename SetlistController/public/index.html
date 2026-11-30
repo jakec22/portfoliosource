@@ -142,7 +142,54 @@
   .menu hr { border: 0; border-top: 1px solid var(--line); margin: 6px 4px; }
   .scrim { position: fixed; inset: 0; z-index: 9; }
 
+  /* Top bar extras */
+  .icon { width: 40px; height: 38px; border-radius: 10px; display: grid; place-items: center; color: var(--dim); flex: none; }
+  .icon:hover { background: var(--panel); color: var(--text); }
+  .icon svg { width: 20px; height: 20px; }
+  .now-clock { color: var(--text); font-weight: 650; }
+  .settime b { color: var(--text); font-weight: 600; }
+  .over { color: var(--stop); font-weight: 650; }
+  .under { color: var(--accent); font-weight: 650; }
+
+  /* Beat flash */
+  .beats { display: flex; gap: 5px; align-items: center; }
+  .beats i { width: 8px; height: 8px; border-radius: 50%; background: var(--line); }
+  .beats i.on { background: var(--text); }
+  .beats i.down.on { background: var(--accent); }
+  .beats.big { gap: 10px; margin-bottom: 4px; }
+  .beats.big i { width: clamp(16px, 2.6vw, 26px); height: clamp(16px, 2.6vw, 26px); }
+  .beats.big i.down { box-shadow: inset 0 0 0 2px var(--faint); }
+  .beats.big i.down.on { box-shadow: none; }
+
+  /* Jump to song */
+  .search { position: fixed; left: 50%; top: max(56px, calc(env(safe-area-inset-top, 0px) + 56px)); transform: translateX(-50%); width: min(520px, calc(100vw - 32px)); max-height: min(70vh, 560px); display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 16px 40px rgba(0, 0, 0, 0.6); z-index: 10; overflow: hidden; }
+  .search input { font-size: 20px; padding: 16px 18px; background: transparent; border: 0; border-bottom: 1px solid var(--line); outline: none; }
+  .search ol { list-style: none; margin: 0; padding: 6px; overflow-y: auto; }
+  .search li { display: flex; align-items: center; gap: 12px; padding: 12px; border-radius: 9px; cursor: pointer; }
+  .search li[aria-selected=true] { background: var(--raise); }
+  .search li .num { width: 1.6em; text-align: right; color: var(--faint); font-variant-numeric: tabular-nums; }
+  .search li .t { flex: 1; font-size: 17px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .search li .tag { font-size: 12px; color: var(--dim); }
+  .search li .tag.cur { color: var(--accent); }
+  .search .hint { padding: 8px 14px 10px; font-size: 13px; color: var(--faint); border-top: 1px solid var(--line); }
+  .search .none { padding: 16px; color: var(--dim); }
+
+  /* Setlist picker */
+  .setpick { display: inline-flex; align-items: center; gap: 6px; font-size: 17px; font-weight: 700; color: var(--text); padding: 4px 0; }
+  .setpick svg { width: 16px; height: 16px; color: var(--dim); }
+  .sheet { top: calc(64px + env(safe-area-inset-top, 0px)); bottom: auto; }
+  .row2 { display: flex; gap: 8px; padding: 4px 10px 8px; }
+  .row2 input { flex: 1; font-size: 16px; background: var(--bg); border: 1px solid var(--line); border-radius: 9px; padding: 9px 10px; color-scheme: dark; }
+  .row2 button { background: var(--raise); border-radius: 9px; padding: 9px 12px; font-weight: 600; white-space: nowrap; }
+  .row2 button.danger { color: var(--stop); }
+  .row2 button.danger.armed { background: var(--stop); color: #200405; }
+
+  @media (max-width: 420px) { .now-clock { display: none; } }
   @media (max-width: 560px) {
+    .hide-sm { display: none; }
+    .top { gap: 8px; }
+    .views button { padding: 8px 11px; font-size: 14px; }
+    .status { gap: 6px; font-size: 13px; }
     .clock { display: none; }
     .tb { width: 44px; }
     .tb.play { width: 60px; }
@@ -159,18 +206,28 @@
       <button role="tab" data-view="setlist" aria-selected="false">Setlist</button>
       <button role="tab" data-view="performance" aria-selected="true">Performance</button>
     </div>
-    <div class="status"><span id="tempo"></span><span class="dot" id="dot" title="Connection to Live"></span></div>
+    <button class="icon" id="searchBtn" aria-label="Jump to song" title="Jump to song (⌘K or /)"><svg viewBox="0 0 24 24"><path d="M10 3a7 7 0 0 1 5.6 11.2l5.1 5.1-1.4 1.4-5.1-5.1A7 7 0 1 1 10 3Zm0 2a5 5 0 1 0 0 10 5 5 0 0 0 0-10Z"/></svg></button>
+    <div class="beats hide-sm" id="beatsTop" aria-hidden="true"></div>
+    <div class="status">
+      <span class="settime" id="setTime"></span>
+      <span class="now-clock" id="nowClock"></span>
+      <span class="hide-sm" id="tempo"></span><span class="dot" id="dot" title="Connection to Live"></span>
+    </div>
   </header>
 
   <main>
     <section class="view setlist" aria-label="Setlist">
-      <div class="sethead"><span id="setSummary"></span><button id="doneBtn" hidden>Done</button></div>
+      <div class="sethead">
+        <div><button class="setpick" id="setPick" aria-haspopup="dialog"><span id="setName">Main</span><svg viewBox="0 0 24 24"><path d="M7.4 8.6 12 13.2l4.6-4.6L18 10l-6 6-6-6z"/></svg></button><div id="setSummary"></div></div>
+        <button id="doneBtn" hidden>Done</button>
+      </div>
       <ol id="songs"></ol>
     </section>
 
     <section class="view perf" aria-label="Performance">
       <div class="stage">
         <div class="now">
+          <div class="beats big" id="beatsBig" aria-hidden="true"></div>
           <div class="pos" id="songPos"></div>
           <h1 id="songTitle">—</h1>
           <div class="sec" id="secName"></div>
@@ -203,6 +260,24 @@
   </div>
 
   <div class="scrim" id="scrim" hidden></div>
+  <div class="search" id="search" hidden role="dialog" aria-label="Jump to song">
+    <input id="q" type="search" placeholder="Jump to song…" autocomplete="off" spellcheck="false" aria-label="Song name">
+    <ol id="results" role="listbox"></ol>
+    <div class="hint">Enter to go · ↑ ↓ to choose · Esc to close</div>
+  </div>
+
+  <div class="menu sheet" id="sheet" hidden role="dialog" aria-label="Setlists">
+    <h2>Setlists</h2>
+    <div id="setlistOpts"></div>
+    <hr>
+    <form class="row2" id="setForm"><input id="setNameInput" placeholder="Name, e.g. Friday 45 min" maxlength="60" aria-label="Setlist name"><button type="submit">New copy</button></form>
+    <div class="row2"><button type="button" id="renameBtn">Rename current</button><button type="button" class="danger" id="deleteBtn">Delete current</button></div>
+    <hr>
+    <h2>This setlist must end by</h2>
+    <div class="row2"><input type="time" id="targetInput" aria-label="Must end by"><button type="button" id="clearTarget">Clear</button></div>
+    <div class="row2"><button type="button" id="resetTimer">Reset set timer</button></div>
+  </div>
+
   <div class="menu" id="menu" hidden role="dialog" aria-label="Settings">
     <h2>Jump mode</h2>
     <button class="opt" role="radio" data-jump="dynamic"><span>Dynamic<small>Songs at the end of the song, sections at the end of the section</small></span><svg class="ck" viewBox="0 0 24 24"><path d="m9 16.2-4.2-4.2-1.4 1.4L9 19 21 7l-1.4-1.4z"/></svg></button>
@@ -211,6 +286,7 @@
     <hr>
     <button class="opt" role="switch" data-opt="expand"><span>Auto-expand current song</span><svg class="ck" viewBox="0 0 24 24"><path d="m9 16.2-4.2-4.2-1.4 1.4L9 19 21 7l-1.4-1.4z"/></svg></button>
     <button class="opt" role="switch" data-opt="both"><span>Show both views<small>Setlist beside Performance on wide screens</small></span><svg class="ck" viewBox="0 0 24 24"><path d="m9 16.2-4.2-4.2-1.4 1.4L9 19 21 7l-1.4-1.4z"/></svg></button>
+    <button class="opt" role="switch" data-opt="beats"><span>Beat flash<small>Dots that light up on every beat</small></span><svg class="ck" viewBox="0 0 24 24"><path d="m9 16.2-4.2-4.2-1.4 1.4L9 19 21 7l-1.4-1.4z"/></svg></button>
     <button class="opt" role="switch" data-opt="lock"><span>Lock<small>Tapping songs and sections does nothing</small></span><svg class="ck" viewBox="0 0 24 24"><path d="m9 16.2-4.2-4.2-1.4 1.4L9 19 21 7l-1.4-1.4z"/></svg></button>
     <hr>
     <button class="opt" id="editOpt"><span>Edit setlist<small>Order, skip, notes, what happens at the end</small></span></button>
@@ -235,7 +311,7 @@
     },
   };
 
-  const prefs = Object.assign({ view: 'performance', jump: 'dynamic', expand: true, both: false, lock: false }, store.get('prefs', {}));
+  const prefs = Object.assign({ view: 'performance', jump: 'dynamic', expand: true, both: false, lock: false, beats: true }, store.get('prefs', {}));
   const opened = new Set(); // songs expanded by hand
   let st = null, editing = false, listKey = '', barKey = '';
 
@@ -250,7 +326,11 @@
 
   // ---- formatting ----
   const sec2 = (b) => (st ? (b * 60) / st.tempo : 0);
-  const clock = (s) => { s = Math.max(0, Math.round(s)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+  const clock = (s) => {
+    s = Math.max(0, Math.round(s));
+    const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = String(s % 60).padStart(2, '0');
+    return h ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`;
+  };
   function barBeat(t, s) {
     const beat = 4 / s.sigDen, bar = s.sigNum * beat, n = Math.floor(t / bar + 1e-9);
     return `${n + 1}.${Math.floor((t - n * bar) / beat + 1e-9) + 1}`;
@@ -283,10 +363,15 @@
     document.querySelectorAll('[data-jump]').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.jump === prefs.jump)));
     document.querySelectorAll('[data-opt]').forEach((b) => b.setAttribute('aria-checked', String(!!prefs[b.dataset.opt])));
   }
-  function setMenu(open) {
-    $('menu').hidden = $('scrim').hidden = !open;
-    $('gearBtn').setAttribute('aria-expanded', String(open));
+  // One floating panel at a time: 'menu' (gear), 'search', 'sheet' (setlists) or null.
+  function openPanel(name) {
+    for (const id of ['menu', 'search', 'sheet']) $(id).hidden = id !== name;
+    $('scrim').hidden = !name;
+    $('gearBtn').setAttribute('aria-expanded', String(name === 'menu'));
+    if (name === 'search') { $('q').value = ''; searchSel = 0; renderSearch(); $('q').focus(); }
+    if (name === 'sheet') renderSheet();
   }
+  const setMenu = (open) => openPanel(open ? 'menu' : null);
   function setEditing(on) {
     editing = on;
     $('doneBtn').hidden = !on;
@@ -303,6 +388,19 @@
     if (el('[data-jump]')) { prefs.jump = el('[data-jump]').dataset.jump; return savePrefs(); }
     if (el('[data-opt]')) { const k = el('[data-opt]').dataset.opt; prefs[k] = !prefs[k]; listKey = ''; savePrefs(); return st && render(st); }
     if (el('#editOpt')) { setMenu(false); return setEditing(true); }
+    if (el('#searchBtn')) return openPanel('search');
+    if (el('#setPick')) return openPanel('sheet');
+    if (el('#results li')) return chooseSong(el('#results li').dataset.id);
+    if (el('[data-setlist]')) return send({ type: 'selectSetlist', name: el('[data-setlist]').dataset.setlist });
+    if (el('#renameBtn')) { const to = $('setNameInput').value.trim(); if (!to) return problem('Type the new name first'); $('setNameInput').value = ''; return send({ type: 'renameSetlist', to }); }
+    if (el('#deleteBtn')) {
+      const b = $('deleteBtn');
+      if (!b.classList.contains('armed')) { b.classList.add('armed'); b.textContent = `Tap again to delete “${st.activeSetlist}”`; setTimeout(() => { b.classList.remove('armed'); b.textContent = 'Delete current'; }, 3000); return; }
+      b.classList.remove('armed'); b.textContent = 'Delete current';
+      return send({ type: 'deleteSetlist' });
+    }
+    if (el('#clearTarget')) { $('targetInput').value = ''; return send({ type: 'setTarget', time: null }); }
+    if (el('#resetTimer')) return send({ type: 'resetSetTimer' });
     if (el('#doneBtn')) return setEditing(false);
     if (el('.views button')) { prefs.view = el('.views button').dataset.view; return savePrefs(); }
     if (!st) return;
@@ -375,7 +473,11 @@
 
   // Laptop keys; most Bluetooth page-turner pedals send arrows or Page Up/Down.
   document.addEventListener('keydown', (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); return openPanel($('search').hidden ? 'search' : null); }
+    if (e.target === $('q')) return searchKey(e);
+    if (e.key === 'Escape' && !$('scrim').hidden) { openPanel(null); return; }
     if (!st || e.target.closest('input, textarea, select') || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.key === '/') { e.preventDefault(); return openPanel('search'); }
     const k = e.key;
     if (k === ' ') send({ type: st.playing ? 'stop' : 'play' });
     else if (k === 'ArrowRight' || k === 'PageDown') $('nextBtn').click();
@@ -392,6 +494,11 @@
   // ---- render ----
   function render(s) {
     st = s;
+    recvAt = performance.now();
+    if (typeof s.serverNow === 'number') clockOffset = s.serverNow - Date.now();
+    renderClock();
+    if (!$('search').hidden) renderSearch();
+    if (!$('sheet').hidden) renderSheet();
     const song = shownSong(s);
     const inSong = s.currentSong >= 0;
     const cur = s.sections[s.current];
@@ -460,7 +567,8 @@
 
   function renderSetlist(s, song, inSong) {
     const playable = s.songs.filter((x) => !x.skip);
-    $('setSummary').innerHTML = s.songs.length ? `<b>${playable.length} songs</b> · ${clock(playable.reduce((a, x) => a + sec2(x.end - x.start), 0))}` : '';
+    $('setName').textContent = s.activeSetlist || 'Setlist';
+    $('setSummary').textContent = s.songs.length ? `${playable.length} songs · ${clock(playable.reduce((a, x) => a + sec2(x.end - x.start), 0))}` : '';
     const isOpen = (x, i) => !editing && (opened.has(x.id) || (prefs.expand && i === s.currentSong));
     const key = JSON.stringify([editing, prefs.expand, [...opened], s.currentSong, Math.round(s.tempo), s.songs.map((x) => [x.id, x.notes, x.skip, x.after, x.sections])]);
     if (key !== listKey && !drag) {
@@ -501,6 +609,115 @@
       });
     });
   }
+
+  // ---- beat flash: extrapolate between updates so the dots stay on the beat ----
+  let recvAt = 0;
+  let lastBeatKey = '';
+  function beatLoop() {
+    requestAnimationFrame(beatLoop);
+    if (!st) return;
+    const on = prefs.beats && st.playing;
+    const ahead = st.playing ? Math.min(0.5, (performance.now() - recvAt) / 1000) * (st.tempo / 60) : 0;
+    const t = st.time + ahead;
+    const beatLen = 4 / st.sigDen, n = Math.max(1, Math.min(16, st.sigNum)), bar = n * beatLen;
+    const beat = Math.floor((((t % bar) + bar) % bar) / beatLen + 1e-6);
+    const key = `${prefs.beats}|${on}|${n}|${beat}`;
+    if (key === lastBeatKey) return;
+    lastBeatKey = key;
+    for (const el of [$('beatsTop'), $('beatsBig')]) {
+      el.hidden = !prefs.beats;
+      if (el.childElementCount !== n) el.innerHTML = '<i></i>'.repeat(n);
+      [...el.children].forEach((d, k) => { d.className = (k === 0 ? 'down' : '') + (on && k === beat ? ' on' : ''); });
+    }
+  }
+  requestAnimationFrame(beatLoop);
+
+  // ---- clock and set timer ----
+  let clockOffset = 0; // bridge clock minus this device's clock
+  const hhmm = (d) => d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  function setTimeLeft(s) {
+    // Rest of the current song plus every song still to come in setlist order.
+    const cur = s.songs[s.currentSong];
+    let beats = cur ? cur.end - Math.max(s.time, cur.start) : 0;
+    const from = cur ? s.currentSong + 1 : Math.max(0, s.nextSong);
+    for (let i = from; i < s.songs.length; i++) if (!s.songs[i].skip && i >= 0) beats += s.songs[i].end - s.songs[i].start;
+    return sec2(beats);
+  }
+  function renderClock() {
+    const now = new Date(Date.now() + clockOffset);
+    $('nowClock').textContent = hhmm(now);
+    if (!st) return;
+    const left = setTimeLeft(st);
+    const parts = [];
+    if (st.setStartedAt) parts.push(`<span class="hide-sm">Set <b>${clock((now - st.setStartedAt) / 1000)}</b> ·</span>`);
+    parts.push(`<b>${clock(left)}</b> left`);
+    if (st.targetEnd) {
+      const [h, m] = st.targetEnd.split(':').map(Number);
+      // The finish time is the next one at or after the set began (or now, before
+      // it starts), allowing an hour's grace so a late set still reads as "over".
+      const base = st.setStartedAt ? new Date(st.setStartedAt) : now;
+      const target = new Date(base); target.setHours(h, m, 0, 0);
+      if (target < base - 3600e3) target.setDate(target.getDate() + 1);
+      const diff = (now.getTime() + left * 1000 - target) / 1000; // + over, − under
+      parts.push(`<span class="${diff > 30 ? 'over' : 'under'}" title="Projected end vs ${hhmm(target)}">${diff > 0 ? '+' : '−'}${clock(Math.abs(diff))}</span>`);
+    }
+    $('setTime').innerHTML = parts.join(' ');
+  }
+  setInterval(renderClock, 1000);
+
+  // ---- jump to song ----
+  let searchSel = 0;
+  const norm = (t) => String(t).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  function searchHits() {
+    if (!st) return [];
+    const q = norm($('q').value);
+    let n = 0;
+    const all = st.songs.map((x) => ({ x, num: x.skip ? '–' : ++n }));
+    if (!q) return all;
+    const score = ({ x }) => { const t = norm(x.title); return t.startsWith(q) ? 0 : (' ' + t).includes(' ' + q) ? 1 : t.includes(q) ? 2 : t.replace(/ /g, '').includes(q.replace(/ /g, '')) ? 3 : 9; };
+    return all.filter((h) => score(h) < 9).sort((a, b) => score(a) - score(b));
+  }
+  function renderSearch() {
+    const hits = searchHits();
+    searchSel = Math.max(0, Math.min(searchSel, hits.length - 1));
+    $('results').innerHTML = hits.length ? hits.map(({ x, num }, i) => {
+      const k = st.songs.indexOf(x);
+      const tag = k === st.currentSong ? '<span class="tag cur">Now</span>' : k === st.nextSong ? '<span class="tag">Next</span>' : x.skip ? '<span class="tag">Skipped</span>' : '';
+      return `<li role="option" data-id="${esc(x.id)}" aria-selected="${i === searchSel}"><span class="num">${num}</span><span class="t">${esc(x.title)}</span>${tag}<span class="tag">${clock(sec2(x.end - x.start))}</span></li>`;
+    }).join('') : '<div class="none">No song matches</div>';
+    const sel = $('results').querySelector('[aria-selected=true]');
+    if (sel) sel.scrollIntoView({ block: 'nearest' });
+  }
+  function searchKey(e) {
+    const hits = searchHits();
+    if (e.key === 'ArrowDown') { searchSel = Math.min(hits.length - 1, searchSel + 1); renderSearch(); }
+    else if (e.key === 'ArrowUp') { searchSel = Math.max(0, searchSel - 1); renderSearch(); }
+    else if (e.key === 'Enter') { if (hits[searchSel]) chooseSong(hits[searchSel].x.id); }
+    else if (e.key === 'Escape') openPanel(null);
+    else return;
+    e.preventDefault();
+  }
+  function chooseSong(id) {
+    openPanel(null);
+    goSong(id);
+  }
+  $('q').addEventListener('input', () => { searchSel = 0; renderSearch(); });
+
+  // ---- setlists sheet ----
+  function renderSheet() {
+    if (!st) return;
+    $('setlistOpts').innerHTML = (st.setlists || []).map((name) => `<button class="opt" role="radio" aria-checked="${name === st.activeSetlist}" data-setlist="${esc(name)}"><span>${esc(name)}</span><svg class="ck" viewBox="0 0 24 24"><path d="m9 16.2-4.2-4.2-1.4 1.4L9 19 21 7l-1.4-1.4z"/></svg></button>`).join('');
+    $('deleteBtn').disabled = (st.setlists || []).length < 2;
+    if (document.activeElement !== $('targetInput')) $('targetInput').value = st.targetEnd || '';
+  }
+  $('setForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const name = $('setNameInput').value.trim();
+    if (!name) return problem('Type a name for the new setlist');
+    $('setNameInput').value = '';
+    send({ type: 'newSetlist', name });
+  });
+  $('targetInput').addEventListener('change', () => send({ type: 'setTarget', time: $('targetInput').value || null }));
 
   applyPrefs();
   transport.subscribe(render, () => { $('dot').classList.remove('on'); $('dot').title = 'Bridge offline, retrying…'; });

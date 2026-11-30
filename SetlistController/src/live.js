@@ -5,7 +5,7 @@
 const dgram = require('dgram');
 const EventEmitter = require('events');
 const osc = require('./osc');
-const { parseSongs, orderSongs, editSetlist } = require('./songs');
+const { parseSongs, orderSongs, editSetlist, normalizeDoc, activeSetlist } = require('./songs');
 
 // Song.clip_trigger_quantization enum -> length in bars or beats (quarter notes).
 const QUANT = [
@@ -36,7 +36,7 @@ class LiveBridge extends EventEmitter {
     this.lastReply = 0;
     this.timers = [];
     this.rawCues = '';
-    this.setlist = { songs: [] };
+    this.setlist = normalizeDoc(null);
     this.endHandled = null; // song id whose end has already been acted on
     this.jumpInFlightUntil = 0; // wall-clock ms; a sent jump hasn't landed yet
     this.state = {
@@ -53,6 +53,10 @@ class LiveBridge extends EventEmitter {
       sections: [], // { name, label, songId, start, end, cue } sorted by start; cue = AbletonOSC cue index
       current: -1,
       songs: [], // setlist order: { id, title, start, end, sections: [index], notes, skip, after }
+      setlists: ['Main'], // names of saved setlists
+      activeSetlist: 'Main',
+      targetEnd: null, // 'HH:MM' the active setlist should finish by
+      setStartedAt: null, // wall-clock ms of the first Play of the set
       currentSong: -1,
       nextSong: -1,
       queued: null, // { index, keepLoop }
@@ -111,7 +115,10 @@ class LiveBridge extends EventEmitter {
         this._checkQueue();
         this._checkSongEnd();
         break;
-      case GET('is_playing'): s.playing = !!v; break;
+      case GET('is_playing'):
+        s.playing = !!v;
+        if (s.playing && !s.setStartedAt) s.setStartedAt = Date.now();
+        break;
       case GET('tempo'): s.tempo = v; break;
       case GET('signature_numerator'): s.sigNum = v; this._buildSections(); break;
       case GET('signature_denominator'): s.sigDen = v; this._buildSections(); break;
@@ -177,18 +184,31 @@ class LiveBridge extends EventEmitter {
   }
 
   _buildSongs() {
-    this.state.songs = orderSongs(parseSongs(this.state.sections), this.setlist);
+    const s = this.state;
+    s.songs = orderSongs(parseSongs(s.sections), this.setlist);
+    s.setlists = this.setlist.setlists.map((x) => x.name);
+    s.activeSetlist = activeSetlist(this.setlist).name;
+    s.targetEnd = activeSetlist(this.setlist).targetEnd;
     this._updateCurrent();
   }
 
   loadSetlist(doc) {
-    this.setlist = doc && Array.isArray(doc.songs) ? doc : { songs: [] };
+    this.setlist = normalizeDoc(doc);
     this._buildSongs();
     this._changed();
   }
 
   _editSetlist(fn) {
     this.setlist = editSetlist(this.setlist, this.state.songs, fn);
+    this._buildSongs();
+    this.emit('setlist', this.setlist);
+  }
+
+  // Changes to the document itself (which setlist, names, notes, target time).
+  _editDoc(fn) {
+    const doc = normalizeDoc(this.setlist);
+    fn(doc);
+    this.setlist = normalizeDoc(doc);
     this._buildSongs();
     this.emit('setlist', this.setlist);
   }
@@ -441,9 +461,15 @@ class LiveBridge extends EventEmitter {
       }
       case 'updateSong': {
         const i = songIdx(cmd.id);
+        if (typeof cmd.notes === 'string') {
+          this._editDoc((doc) => {
+            const text = cmd.notes.slice(0, 2000);
+            if (text) doc.notes[cmd.id] = text;
+            else delete doc.notes[cmd.id];
+          });
+        }
         this._editSetlist((list) => {
           const e = list[i];
-          if (typeof cmd.notes === 'string') e.notes = cmd.notes.slice(0, 2000);
           if (typeof cmd.skip === 'boolean') e.skip = cmd.skip;
           if (cmd.after === 'stop' || cmd.after === 'next') e.after = cmd.after;
         });
@@ -455,6 +481,50 @@ class LiveBridge extends EventEmitter {
         this._editSetlist((list) => list.splice(to, 0, ...list.splice(i, 1)));
         break;
       }
+      // ---- setlists ----
+      case 'selectSetlist':
+        if (!this.setlist.setlists.some((x) => x.name === cmd.name)) throw new Error(`No setlist "${cmd.name}"`);
+        this._editDoc((doc) => { doc.active = cmd.name; });
+        this._action(`Setlist: ${cmd.name}`);
+        break;
+      case 'newSetlist': {
+        // A copy of the active setlist (or the arrangement order with copy: false).
+        const name = String(cmd.name || '').trim().slice(0, 60);
+        if (!name) throw new Error('Give the setlist a name');
+        if (this.setlist.setlists.some((x) => x.name === name)) throw new Error(`There's already a setlist called "${name}"`);
+        this._editDoc((doc) => {
+          const from = activeSetlist(doc);
+          doc.setlists.push(cmd.copy === false ? { name, targetEnd: null, songs: [] } : { ...from, name, songs: from.songs.map((e) => ({ ...e })) });
+          doc.active = name;
+        });
+        this._action(`New setlist: ${name}`);
+        break;
+      }
+      case 'renameSetlist': {
+        const to = String(cmd.to || '').trim().slice(0, 60);
+        if (!to) throw new Error('Give the setlist a name');
+        if (this.setlist.setlists.some((x) => x.name === to)) throw new Error(`There's already a setlist called "${to}"`);
+        this._editDoc((doc) => { activeSetlist(doc).name = to; doc.active = to; });
+        break;
+      }
+      case 'deleteSetlist': {
+        if (this.setlist.setlists.length < 2) throw new Error("Can't delete the only setlist");
+        const gone = s.activeSetlist;
+        this._editDoc((doc) => {
+          doc.setlists = doc.setlists.filter((x) => x.name !== gone);
+          doc.active = doc.setlists[0].name;
+        });
+        this._action(`Deleted setlist: ${gone}`);
+        break;
+      }
+      case 'setTarget': // { time: 'HH:MM' } or { time: null }
+        if (cmd.time !== null && !/^\d{2}:\d{2}$/.test(cmd.time || '')) throw new Error('Use a time like 21:30');
+        this._editDoc((doc) => { activeSetlist(doc).targetEnd = cmd.time; });
+        break;
+      case 'resetSetTimer':
+        s.setStartedAt = s.playing ? Date.now() : null;
+        this._action('Set timer reset');
+        break;
       case 'refresh':
         this.rawCues = '';
         this.send(GET('cue_points'));

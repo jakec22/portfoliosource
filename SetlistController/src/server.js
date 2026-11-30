@@ -43,7 +43,7 @@ bridge.on('state', () => {
   pending = true;
   setTimeout(() => {
     pending = false;
-    const data = `data: ${JSON.stringify(bridge.state)}\n\n`;
+    const data = `data: ${JSON.stringify({ ...bridge.state, serverNow: Date.now() })}\n\n`;
     for (const res of clients) res.write(data);
   }, 40);
 });

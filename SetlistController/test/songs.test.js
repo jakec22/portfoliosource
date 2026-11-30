@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert');
-const { parseSongs, orderSongs, editSetlist } = require('../src/songs');
+const { parseSongs, orderSongs, editSetlist, normalizeDoc } = require('../src/songs');
 const { LiveBridge } = require('../src/live');
 const { createFakeLive } = require('../sim/fake-live');
 
@@ -50,13 +50,28 @@ test('a count-in never names the song; it starts the next titled song', () => {
 
 test('orderSongs follows the setlist and appends new songs', () => {
   const songs = parseSongs(secs(['A: x', 'B: x', 'C: x']));
-  const doc = { songs: [{ id: 'C', notes: 'capo 2', after: 'next' }, { id: 'Gone', notes: 'keep me' }, { id: 'A', skip: true }] };
-  const out = orderSongs(songs, doc);
+  const v1 = { songs: [{ id: 'C', notes: 'capo 2', after: 'next' }, { id: 'Gone', notes: 'keep me' }, { id: 'A', skip: true }] };
+  const out = orderSongs(songs, v1);
   assert.deepStrictEqual(out.map((s) => [s.id, s.skip, s.after, s.notes]), [
     ['C', false, 'next', 'capo 2'], ['A', true, 'stop', ''], ['B', false, 'stop', ''],
   ]);
-  const edited = editSetlist(doc, out, (list) => list.splice(0, 0, ...list.splice(2, 1)));
-  assert.deepStrictEqual(edited.songs.map((e) => e.id), ['B', 'C', 'A', 'Gone']);
+  const edited = editSetlist(v1, out, (list) => list.splice(0, 0, ...list.splice(2, 1)));
+  assert.deepStrictEqual(edited.setlists[0].songs.map((e) => e.id), ['B', 'C', 'A', 'Gone']);
+  assert.deepStrictEqual(edited.notes, { C: 'capo 2', Gone: 'keep me' }, 'v1 notes carried over');
+  assert.strictEqual(edited.active, 'Main');
+});
+
+test('each setlist has its own order and skips; notes are shared', () => {
+  const songs = parseSongs(secs(['A: x', 'B: x', 'C: x']));
+  const doc = normalizeDoc({ version: 2, active: 'Short', notes: { B: 'drop D' }, setlists: [
+    { name: 'Full', songs: [{ id: 'A' }, { id: 'B' }, { id: 'C' }] },
+    { name: 'Short', targetEnd: '21:30', songs: [{ id: 'C' }, { id: 'B', after: 'next' }, { id: 'A', skip: true }] },
+  ] });
+  assert.deepStrictEqual(orderSongs(songs, doc).map((s) => [s.id, s.skip, s.after, s.notes]), [
+    ['C', false, 'stop', ''], ['B', false, 'next', 'drop D'], ['A', true, 'stop', ''],
+  ]);
+  assert.deepStrictEqual(orderSongs(songs, { ...doc, active: 'Full' }).map((s) => s.id), ['A', 'B', 'C']);
+  assert.strictEqual(normalizeDoc({ ...doc, active: 'Nope' }).active, 'Full', 'unknown active falls back');
 });
 
 test('end of song against fake Live', async (t) => {
@@ -241,4 +256,48 @@ test('stop mid-song, restart, play: starts from the top of the song', async (t) 
   bridge.command({ type: 'play' });
   await until(() => s.playing);
   assert.ok(live.song.time >= 104 && live.song.time < 110, `playing from ${live.song.time}`);
+});
+
+test('setlist commands: new, switch, rename, delete, target time, set timer', async (t) => {
+  const live = await createFakeLive({ port: 13000, replyPort: 13001, tempo: 480 });
+  const bridge = new LiveBridge({ port: 13000, listenPort: 13001 });
+  const saved = [];
+  bridge.on('setlist', (doc) => saved.push(doc));
+  await bridge.start();
+  t.after(() => { bridge.stop(); live.close(); });
+  const s = bridge.state;
+  await until(() => s.connected && s.songs.length === 3);
+  const order = () => s.songs.map((x) => x.title);
+
+  bridge.command({ type: 'updateSong', id: 'Low Orbit', notes: 'Key change' });
+  bridge.command({ type: 'newSetlist', name: 'Short' }); // copy of Main, becomes active
+  bridge.command({ type: 'moveSong', id: 'Paper Lanterns', to: 0 });
+  bridge.command({ type: 'updateSong', id: 'Glass Harbor', skip: true });
+  bridge.command({ type: 'setTarget', time: '21:30' });
+  assert.deepStrictEqual([s.activeSetlist, s.setlists, order(), s.targetEnd], ['Short', ['Main', 'Short'], ['Paper Lanterns', 'Glass Harbor', 'Low Orbit'], '21:30']);
+  assert.strictEqual(s.songs.find((x) => x.id === 'Low Orbit').notes, 'Key change', 'notes shared');
+
+  bridge.command({ type: 'selectSetlist', name: 'Main' });
+  assert.deepStrictEqual([order(), s.songs[0].skip, s.targetEnd], [['Glass Harbor', 'Low Orbit', 'Paper Lanterns'], false, null]);
+  assert.throws(() => bridge.command({ type: 'newSetlist', name: 'Short' }), /already/);
+
+  bridge.command({ type: 'selectSetlist', name: 'Short' });
+  bridge.command({ type: 'renameSetlist', to: 'Festival' });
+  bridge.command({ type: 'deleteSetlist' });
+  assert.deepStrictEqual([s.setlists, s.activeSetlist], [['Main'], 'Main']);
+  assert.throws(() => bridge.command({ type: 'deleteSetlist' }), /only setlist/);
+  assert.strictEqual(saved.at(-1).setlists.length, 1, 'saved to file');
+
+  assert.strictEqual(s.setStartedAt, null);
+  bridge.command({ type: 'play' });
+  await until(() => s.playing);
+  assert.ok(Date.now() - s.setStartedAt < 1000, 'set timer starts on first play');
+  const first = s.setStartedAt;
+  bridge.command({ type: 'stop' });
+  await until(() => !s.playing);
+  bridge.command({ type: 'play' });
+  await until(() => s.playing);
+  assert.strictEqual(s.setStartedAt, first, 'keeps running across stops');
+  bridge.command({ type: 'resetSetTimer' });
+  assert.ok(s.setStartedAt >= first);
 });
