@@ -86,6 +86,20 @@ sock.bind(Number(process.env.LISTEN_PORT || 11001), async () => {
   send('/live/song/set/metronome', [met ? 1 : 0]); // put it back
   say(Boolean(met2) !== Boolean(met), `Turn Live's metronome on and off: ${Boolean(met2) !== Boolean(met) ? 'works' : 'Live ignored it'}`);
 
+  // Mixer: read the first track's volume, pan, mute and solo.
+  if (names.length) {
+    const got = {};
+    for (const p of ['volume', 'panning', 'mute', 'solo']) {
+      replies.length = 0;
+      send(`/live/track/get/${p}`, [0]);
+      await wait(250);
+      const r = replies.find((x) => x.address === `/live/track/get/${p}`);
+      got[p] = r ? r.args[1] : undefined;
+    }
+    const ok = Object.values(got).every((v) => v !== undefined);
+    say(ok, `Mixer, track 1 "${names[0]}": ${ok ? `volume ${Number(got.volume).toFixed(2)}, pan ${Number(got.panning).toFixed(2)}, mute ${got.mute ? 'on' : 'off'}, solo ${got.solo ? 'on' : 'off'}` : `no reply for ${Object.keys(got).filter((k) => got[k] === undefined).join(', ')}`}`);
+  }
+
   console.log('\nCopy these lines into the chat if something shows ✗.');
   sock.close();
 });

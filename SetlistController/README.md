@@ -94,6 +94,20 @@ The gear menu shows a ✓ or ✗ for the locator, the Click track (with the mete
 - **From one click & pad song to another while playing:** the tempo changes straight away. The new click and pad clips come in on Live's next launch step.
 - **Queued after a Live song:** it starts where that Live song (or section) ends.
 
+### Mixer
+
+The **Mixer** tab, next to Setlist and Performance, shows a channel strip for every track in your Live set:
+- **Pan** at the top, shown the way Live shows it: `C`, `25L`, `50R`
+- **M** (mute) and **S** (solo). When anything is soloed, the other strips dim and a **Clear solo** button appears.
+- A tall **volume fader** with a mark at 0 dB
+- The **track name** at the bottom, in the track's colour from Live
+
+Faders and pan move relative to where you touch, so a tap never makes them jump. **Double-tap** a fader to return it to 0 dB, or the pan to centre. On a laptop, click a fader or pan and use the arrow keys (Shift for bigger steps, Home to reset).
+
+**Lock** (top right of the Mixer) stops the mixer responding to touches, so a stray hand on stage can't move anything.
+
+Changes go to Live straight away. Changes made in Live show up in the Mixer within about a second: Live reports them as they happen, and the app also checks every track once a second while the Mixer is open (every 10 seconds otherwise). Faders show position, not dB, because AbletonOSC reports the fader position rather than Live's dB reading.
+
 ### On stage
 
 There are two views. Switch between them at the top left:
@@ -179,6 +193,7 @@ The tests run the real bridge against the simulator over UDP. They check that qu
   - `{"type":"selectSetlist","name":"…"}`, `{"type":"newSetlist","name":"…"}` (copy of the current one), `{"type":"renameSetlist","to":"…"}`, `{"type":"deleteSetlist"}`
   - `{"type":"setTarget","time":"21:30"}` (or `null`), `{"type":"resetSetTimer"}`
   - `{"type":"addPadSong","title":"…","bpm":72,"sigNum":6,"sigDen":8,"key":"D","length":210}`, `{"type":"updatePadSong","id":"pad:…",…}`, `{"type":"deletePadSong","id":"pad:…"}`
+  - `{"type":"setTrack","track":3,"volume":0.85}` (also `pan` −1 to 1, `mute`, `solo`). `track` is Live's track number, counting from 0.
   - `{"type":"refresh"}` re-reads the locators. They are also re-read every 2 seconds.
 
 `index` is the section's position in `state.sections`, which is sorted by time.

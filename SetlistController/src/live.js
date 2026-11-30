@@ -44,6 +44,8 @@ class LiveBridge extends EventEmitter {
     this.saved = null; // Live's tempo / time signature / metronome before a click & pad song
     this.clickCue = null; // cue index of the Click & Pad locator
     this.padSettleUntil = 0; // ignore transport flicker while starting a click & pad song
+    this.mixHold = {}; // 'track:prop' -> ms; ignore Live's echo while a fader is being moved
+    this.mixerOpenUntil = 0; // someone has the Mixer tab open: check more often
     this.state = {
       connected: false,
       playing: false,
@@ -70,6 +72,9 @@ class LiveBridge extends EventEmitter {
       // A break between songs that ends by starting the next song: { id, title, at }
       // (at = wall-clock ms when it starts). Any transport button cancels it.
       countdown: null,
+      // Mixer: every track in the Live set (index = Live's track number).
+      // volume 0–1 (0.85 = 0 dB, like Live's fader), pan -1–1, mute/solo booleans.
+      mixer: { tracks: [] },
       // Planning Center Services LIVE, for display only (see pco-live.js).
       pcoFollow: true,
       pcoLive: { status: 'off', current: null, next: null },
@@ -111,6 +116,12 @@ class LiveBridge extends EventEmitter {
           if (this.state.padRig.clickTrack !== null) this.send('/live/track/get/clips/name', [this.state.padRig.clickTrack]);
         });
         every(1000, () => this.send(GET('metronome')));
+        let mixTick = 0;
+        every(1000, () => {
+          // Every second while the Mixer tab is open, otherwise every 10 s.
+          // Live also pushes changes as they happen (listeners, see _listenMixer).
+          if (Date.now() < this.mixerOpenUntil || mixTick++ % 10 === 0) this._pollMixer();
+        });
         resolve();
       });
     });
@@ -173,6 +184,7 @@ class LiveBridge extends EventEmitter {
         const track = find(/^\s*pads?\s*$/i);
         const clickTrack = find(/^\s*click(\s*track)?\s*$/i);
         s.padRig = { ...s.padRig, track, clickTrack };
+        this._mixerTracks(args);
         if (track === null) { this.padClips = {}; s.padRig.keys = []; }
         if (clickTrack === null) { this.clickClips = {}; s.padRig.meters = []; }
         break;
@@ -195,6 +207,19 @@ class LiveBridge extends EventEmitter {
           this.padClips = clips;
           s.padRig = { ...s.padRig, keys: Object.keys(clips) };
         }
+        break;
+      }
+      case '/live/track/get/volume':
+      case '/live/track/get/panning':
+      case '/live/track/get/mute':
+      case '/live/track/get/solo':
+      case '/live/track/get/color': {
+        const t = s.mixer.tracks[args[0]];
+        const prop = { volume: 'volume', panning: 'pan', mute: 'mute', solo: 'solo', color: 'color' }[address.split('/').pop()];
+        if (!t || (this.mixHold[`${args[0]}:${prop}`] || 0) > Date.now()) break;
+        const val = prop === 'mute' || prop === 'solo' ? !!args[1] : Number(args[1]);
+        if (t[prop] === val) return; // no change: no redraw
+        s.mixer.tracks[args[0]] = { ...t, [prop]: val };
         break;
       }
       case GET('loop_start'): s.loop.start = v; break;
@@ -316,6 +341,37 @@ class LiveBridge extends EventEmitter {
     });
     const n = list.songs.filter((x) => !x.skip).length;
     this._action(`Loaded ${list.name} from Planning Center (${n} song${n === 1 ? '' : 's'})`);
+  }
+
+  // ---- mixer ----
+  // The track list changed (or was re-read): keep known values, ask for the rest.
+  _mixerTracks(names) {
+    const s = this.state;
+    const old = s.mixer.tracks;
+    const same = old.length === names.length && old.every((t, i) => t.name === names[i]);
+    if (same) return;
+    s.mixer = {
+      tracks: names.map((name, index) => {
+        const was = old[index] && old[index].name === name ? old[index] : null;
+        return was || { index, name: String(name), color: null, volume: null, pan: null, mute: null, solo: null };
+      }),
+    };
+    this._listenMixer();
+    this._pollMixer(true);
+  }
+
+  // Ask Live to report changes to each track's mixer as they happen.
+  _listenMixer() {
+    for (const t of this.state.mixer.tracks) {
+      for (const p of ['volume', 'panning', 'mute', 'solo']) this.send(`/live/track/start_listen/${p}`, [t.index]);
+    }
+  }
+
+  _pollMixer(withColor) {
+    for (const t of this.state.mixer.tracks) {
+      for (const p of ['volume', 'panning', 'mute', 'solo']) this.send(`/live/track/get/${p}`, [t.index]);
+      if (withColor || t.color === null) this.send('/live/track/get/color', [t.index]);
+    }
   }
 
   // ---- break between songs ----
@@ -919,6 +975,39 @@ class LiveBridge extends EventEmitter {
         if (cmd.time !== null && !/^\d{2}:\d{2}$/.test(cmd.time || '')) throw new Error('Use a time like 21:30');
         this._editDoc((doc) => { activeSetlist(doc).targetEnd = cmd.time; });
         break;
+      case 'mixerOpen': // the Mixer tab is showing somewhere: keep it fresh
+        this.mixerOpenUntil = Date.now() + 5000;
+        this._pollMixer();
+        return;
+      case 'setTrack': { // { track, volume?, pan?, mute?, solo? }
+        const t = s.mixer.tracks[cmd.track];
+        if (!t) throw new Error(`No track ${cmd.track}`);
+        const next = { ...t };
+        const hold = (prop) => { this.mixHold[`${t.index}:${prop}`] = Date.now() + 700; };
+        if (cmd.volume !== undefined) {
+          next.volume = Math.min(1, Math.max(0, Number(cmd.volume) || 0));
+          this.send('/live/track/set/volume', [t.index, osc.f(next.volume)]);
+          hold('volume');
+        }
+        if (cmd.pan !== undefined) {
+          next.pan = Math.min(1, Math.max(-1, Number(cmd.pan) || 0));
+          this.send('/live/track/set/panning', [t.index, osc.f(next.pan)]);
+          hold('pan');
+        }
+        if (cmd.mute !== undefined) {
+          next.mute = !!cmd.mute;
+          this.send('/live/track/set/mute', [t.index, next.mute ? 1 : 0]);
+          hold('mute');
+        }
+        if (cmd.solo !== undefined) {
+          next.solo = !!cmd.solo;
+          this.send('/live/track/set/solo', [t.index, next.solo ? 1 : 0]);
+          hold('solo');
+        }
+        s.mixer.tracks[t.index] = next;
+        this._changed();
+        return;
+      }
       case 'followPcoLive': // show where Planning Center Services LIVE is (display only)
         s.pcoFollow = !!cmd.on;
         if (!s.pcoFollow) s.pcoLive = { status: 'off', current: null, next: null };

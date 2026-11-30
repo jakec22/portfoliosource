@@ -91,6 +91,14 @@ Decided: PCO Live **only displays**. It never advances, queues or stops anything
 - [x] **[code]** Countdown on stage and in the transport chip. Stop or the chip cancels it; Play starts the next song straight away. Works into click & pad songs too.
 - [ ] **[check]** In Live: a break between two songs starts the next song cleanly after the countdown, and Stop during the countdown keeps everything stopped.
 
+## 6. Mixer
+
+- [x] **[code]** Mixer tab: a strip per Live track with pan, mute, solo, a volume fader (0 dB mark, double-tap to reset) and the name in the track's Live colour. Includes Lock and Clear solo.
+- [ ] **[check]** `npm run probe` shows the mixer line for track 1 (volume, pan, mute, solo).
+- [ ] **[check]** In Live: moving a fader, pan, mute or solo in the app moves it in Live, and moving it in Live shows in the app within about a second.
+- [ ] **[check]** With your real track count (stems, groups, returns): the strips are in the right order and labelled correctly. Group tracks appear as their own strip; return tracks and the master aren't included yet.
+- [ ] **[code]** Next, if wanted: level meters, return tracks and master, hiding tracks you don't mix (Click, Pads), and per-device mixes.
+
 ---
 
 ## Already built (for reference)

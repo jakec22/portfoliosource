@@ -33,10 +33,43 @@
   main { overflow: hidden; display: grid; }
   .view { overflow-y: auto; -webkit-overflow-scrolling: touch; }
   .app[data-view=setlist] .perf, .app[data-view=performance] .setlist { display: none; }
-  .app.both main { grid-template-columns: minmax(320px, 420px) minmax(0, 1fr); }
-  .app.both .perf, .app.both .setlist { display: block; }
+  .app:not([data-view=mixer]) .mixer, .app[data-view=mixer] .setlist, .app[data-view=mixer] .perf { display: none !important; }
+  .app.both:not([data-view=mixer]) main { grid-template-columns: minmax(320px, 420px) minmax(0, 1fr); }
+  .app.both:not([data-view=mixer]) .perf, .app.both:not([data-view=mixer]) .setlist { display: block; }
   .app.both .setlist { border-right: 1px solid var(--line); }
-  .app.both .views { display: none; }
+  .app.both .views button[data-view=setlist] { display: none; }
+
+  /* Mixer: one channel strip per Live track */
+  .mixer { display: flex; flex-direction: column; min-height: 0; }
+  .mixhead { display: flex; align-items: center; gap: 12px; padding: 10px var(--gut-r) 8px var(--gut); }
+  .mixhead b { font-size: 16px; }
+  .mixhead .sub { color: var(--dim); font-size: 13px; }
+  .mixhead .sp { flex: 1; }
+  .mixhead button { padding: 7px 12px; border-radius: 9px; background: var(--raise); font-size: 14px; font-weight: 600; }
+  .mixhead button.on { background: var(--queue); color: #231803; }
+  .strips { flex: 1; min-height: 0; display: flex; gap: 6px; overflow-x: auto; overflow-y: hidden; padding: 4px var(--gut-r) 12px var(--gut); -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; }
+  .strip { flex: 0 0 78px; display: flex; flex-direction: column; gap: 8px; min-height: 280px; padding: 8px 6px 0; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; transition: opacity 0.15s; }
+  .strip.dim { opacity: 0.45; }
+  .pan { position: relative; height: 30px; border-radius: 8px; background: var(--bg); touch-action: none; cursor: ew-resize; display: grid; place-items: center; }
+  .pan::before { content: ''; position: absolute; left: 50%; top: 5px; bottom: 5px; width: 1px; background: var(--faint); }
+  .pan .panbar { position: absolute; top: 9px; bottom: 9px; background: var(--tc, var(--loop)); border-radius: 2px; opacity: 0.8; }
+  .pan .val { position: relative; font-size: 11px; font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; }
+  .ms { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+  .ms button { height: 36px; border-radius: 8px; background: var(--raise); font-weight: 800; font-size: 14px; color: var(--dim); }
+  .ms button.m[aria-pressed=true] { background: var(--queue); color: #231803; }
+  .ms button.s[aria-pressed=true] { background: var(--loop); color: #06121f; }
+  .fader { position: relative; flex: 1; min-height: 160px; touch-action: none; cursor: ns-resize; outline-offset: 2px; }
+  .fader .rail { position: absolute; left: 50%; top: 12px; bottom: 12px; width: 6px; margin-left: -3px; border-radius: 3px; background: var(--bg); }
+  .fader .lvl { position: absolute; left: 0; right: 0; bottom: 0; border-radius: 3px; background: var(--tc, var(--accent)); opacity: 0.55; }
+  .fader .unity { position: absolute; left: -12px; right: -12px; height: 1px; background: var(--faint); bottom: 85%; }
+  .fader .unity::after { content: '0'; position: absolute; left: -10px; top: -7px; font-size: 10px; color: var(--faint); }
+  .fader .cap { position: absolute; left: 50%; width: 44px; height: 22px; margin-left: -22px; margin-bottom: -11px; border-radius: 6px; background: #e6e8eb; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5); bottom: 50%; }
+  .fader .cap::after { content: ''; position: absolute; left: 6px; right: 6px; top: 50%; height: 2px; margin-top: -1px; background: #2a2e35; }
+  .fader.moving .cap { background: #fff; }
+  .nm { margin: 0 -6px; padding: 9px 6px calc(9px + env(safe-area-inset-bottom, 0px) * 0); min-height: 38px; background: var(--tc, var(--raise)); color: var(--tcText, var(--text)); font-size: 12px; font-weight: 700; text-align: center; line-height: 1.2; overflow-wrap: anywhere; display: grid; place-items: center; }
+  .locked .pan, .locked .fader, .locked .ms button { cursor: not-allowed; }
+  .mixempty { color: var(--dim); padding: 24px var(--gut-r) 24px var(--gut); }
+  @media (max-width: 560px) { .strip { flex-basis: 66px; padding: 6px 4px 0; } .fader .cap { width: 38px; margin-left: -19px; } .nm { margin: 0 -4px; } }
 
   /* Setlist view */
   .sethead { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 14px var(--gut-r) 6px var(--gut); color: var(--dim); font-size: 13px; font-variant-numeric: tabular-nums; }
@@ -264,6 +297,7 @@
     <div class="views" role="tablist">
       <button role="tab" data-view="setlist" aria-selected="false">Setlist</button>
       <button role="tab" data-view="performance" aria-selected="true">Performance</button>
+      <button role="tab" data-view="mixer" aria-selected="false">Mixer</button>
     </div>
     <button class="icon" id="searchBtn" aria-label="Jump to song" title="Jump to song (⌘K or /)"><svg viewBox="0 0 24 24"><path d="M10 3a7 7 0 0 1 5.6 11.2l5.1 5.1-1.4 1.4-5.1-5.1A7 7 0 1 1 10 3Zm0 2a5 5 0 1 0 0 10 5 5 0 0 0 0-10Z"/></svg></button>
     <div class="beats hide-sm" id="beatsTop" aria-hidden="true"></div>
@@ -302,6 +336,10 @@
         </div>
         <div class="next" id="next"></div>
       </div>
+    </section>
+    <section class="view mixer" aria-label="Mixer">
+      <div class="mixhead"><b>Mixer</b><span class="sub" id="mixSub"></span><span class="sp"></span><button id="soloClear" hidden>Clear solo</button><button id="mixLock" aria-pressed="false">Lock</button></div>
+      <div class="strips" id="strips"></div>
     </section>
   </main>
 
@@ -760,6 +798,8 @@ class LiveBridge extends EventEmitter {
     this.saved = null; // Live's tempo / time signature / metronome before a click & pad song
     this.clickCue = null; // cue index of the Click & Pad locator
     this.padSettleUntil = 0; // ignore transport flicker while starting a click & pad song
+    this.mixHold = {}; // 'track:prop' -> ms; ignore Live's echo while a fader is being moved
+    this.mixerOpenUntil = 0; // someone has the Mixer tab open: check more often
     this.state = {
       connected: false,
       playing: false,
@@ -786,6 +826,9 @@ class LiveBridge extends EventEmitter {
       // A break between songs that ends by starting the next song: { id, title, at }
       // (at = wall-clock ms when it starts). Any transport button cancels it.
       countdown: null,
+      // Mixer: every track in the Live set (index = Live's track number).
+      // volume 0–1 (0.85 = 0 dB, like Live's fader), pan -1–1, mute/solo booleans.
+      mixer: { tracks: [] },
       // Planning Center Services LIVE, for display only (see pco-live.js).
       pcoFollow: true,
       pcoLive: { status: 'off', current: null, next: null },
@@ -827,6 +870,12 @@ class LiveBridge extends EventEmitter {
           if (this.state.padRig.clickTrack !== null) this.send('/live/track/get/clips/name', [this.state.padRig.clickTrack]);
         });
         every(1000, () => this.send(GET('metronome')));
+        let mixTick = 0;
+        every(1000, () => {
+          // Every second while the Mixer tab is open, otherwise every 10 s.
+          // Live also pushes changes as they happen (listeners, see _listenMixer).
+          if (Date.now() < this.mixerOpenUntil || mixTick++ % 10 === 0) this._pollMixer();
+        });
         resolve();
       });
     });
@@ -889,6 +938,7 @@ class LiveBridge extends EventEmitter {
         const track = find(/^\s*pads?\s*$/i);
         const clickTrack = find(/^\s*click(\s*track)?\s*$/i);
         s.padRig = { ...s.padRig, track, clickTrack };
+        this._mixerTracks(args);
         if (track === null) { this.padClips = {}; s.padRig.keys = []; }
         if (clickTrack === null) { this.clickClips = {}; s.padRig.meters = []; }
         break;
@@ -911,6 +961,19 @@ class LiveBridge extends EventEmitter {
           this.padClips = clips;
           s.padRig = { ...s.padRig, keys: Object.keys(clips) };
         }
+        break;
+      }
+      case '/live/track/get/volume':
+      case '/live/track/get/panning':
+      case '/live/track/get/mute':
+      case '/live/track/get/solo':
+      case '/live/track/get/color': {
+        const t = s.mixer.tracks[args[0]];
+        const prop = { volume: 'volume', panning: 'pan', mute: 'mute', solo: 'solo', color: 'color' }[address.split('/').pop()];
+        if (!t || (this.mixHold[`${args[0]}:${prop}`] || 0) > Date.now()) break;
+        const val = prop === 'mute' || prop === 'solo' ? !!args[1] : Number(args[1]);
+        if (t[prop] === val) return; // no change: no redraw
+        s.mixer.tracks[args[0]] = { ...t, [prop]: val };
         break;
       }
       case GET('loop_start'): s.loop.start = v; break;
@@ -1032,6 +1095,37 @@ class LiveBridge extends EventEmitter {
     });
     const n = list.songs.filter((x) => !x.skip).length;
     this._action(`Loaded ${list.name} from Planning Center (${n} song${n === 1 ? '' : 's'})`);
+  }
+
+  // ---- mixer ----
+  // The track list changed (or was re-read): keep known values, ask for the rest.
+  _mixerTracks(names) {
+    const s = this.state;
+    const old = s.mixer.tracks;
+    const same = old.length === names.length && old.every((t, i) => t.name === names[i]);
+    if (same) return;
+    s.mixer = {
+      tracks: names.map((name, index) => {
+        const was = old[index] && old[index].name === name ? old[index] : null;
+        return was || { index, name: String(name), color: null, volume: null, pan: null, mute: null, solo: null };
+      }),
+    };
+    this._listenMixer();
+    this._pollMixer(true);
+  }
+
+  // Ask Live to report changes to each track's mixer as they happen.
+  _listenMixer() {
+    for (const t of this.state.mixer.tracks) {
+      for (const p of ['volume', 'panning', 'mute', 'solo']) this.send(`/live/track/start_listen/${p}`, [t.index]);
+    }
+  }
+
+  _pollMixer(withColor) {
+    for (const t of this.state.mixer.tracks) {
+      for (const p of ['volume', 'panning', 'mute', 'solo']) this.send(`/live/track/get/${p}`, [t.index]);
+      if (withColor || t.color === null) this.send('/live/track/get/color', [t.index]);
+    }
   }
 
   // ---- break between songs ----
@@ -1635,6 +1729,39 @@ class LiveBridge extends EventEmitter {
         if (cmd.time !== null && !/^\d{2}:\d{2}$/.test(cmd.time || '')) throw new Error('Use a time like 21:30');
         this._editDoc((doc) => { activeSetlist(doc).targetEnd = cmd.time; });
         break;
+      case 'mixerOpen': // the Mixer tab is showing somewhere: keep it fresh
+        this.mixerOpenUntil = Date.now() + 5000;
+        this._pollMixer();
+        return;
+      case 'setTrack': { // { track, volume?, pan?, mute?, solo? }
+        const t = s.mixer.tracks[cmd.track];
+        if (!t) throw new Error(`No track ${cmd.track}`);
+        const next = { ...t };
+        const hold = (prop) => { this.mixHold[`${t.index}:${prop}`] = Date.now() + 700; };
+        if (cmd.volume !== undefined) {
+          next.volume = Math.min(1, Math.max(0, Number(cmd.volume) || 0));
+          this.send('/live/track/set/volume', [t.index, osc.f(next.volume)]);
+          hold('volume');
+        }
+        if (cmd.pan !== undefined) {
+          next.pan = Math.min(1, Math.max(-1, Number(cmd.pan) || 0));
+          this.send('/live/track/set/panning', [t.index, osc.f(next.pan)]);
+          hold('pan');
+        }
+        if (cmd.mute !== undefined) {
+          next.mute = !!cmd.mute;
+          this.send('/live/track/set/mute', [t.index, next.mute ? 1 : 0]);
+          hold('mute');
+        }
+        if (cmd.solo !== undefined) {
+          next.solo = !!cmd.solo;
+          this.send('/live/track/set/solo', [t.index, next.solo ? 1 : 0]);
+          hold('solo');
+        }
+        s.mixer.tracks[t.index] = next;
+        this._changed();
+        return;
+      }
       case 'followPcoLive': // show where Planning Center Services LIVE is (display only)
         s.pcoFollow = !!cmd.on;
         if (!s.pcoFollow) s.pcoLive = { status: 'off', current: null, next: null };
@@ -2067,9 +2194,18 @@ function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 
     metronome: false,
     // Tracks; "Pads" holds one Session clip per key (two slots left empty).
     tracks: [
-      { name: 'Click', clips: ['4/4', null, '6/8 Click', '3/4'] },
-      { name: 'Pads', clips: ['C', null, 'C#', 'D', 'Eb Pad', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'] },
-    ],
+      { name: 'Click', clips: ['4/4', null, '6/8 Click', '3/4'], color: 0x8f8f8f },
+      { name: 'Pads', clips: ['C', null, 'C#', 'D', 'Eb Pad', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'], color: 0x5480e4 },
+      { name: 'Drums', color: 0xff3a34 },
+      { name: 'Bass', color: 0xffa529 },
+      { name: 'Keys', color: 0x1aff2f },
+      { name: 'Electric Guitar', color: 0xf7f47c },
+      { name: 'Acoustic', color: 0xc49b6c },
+      { name: 'Vocals', color: 0xe553a0 },
+      { name: 'BGVs', color: 0xb677c6 },
+      { name: 'Tracks', color: 0x10a4ee },
+    ].map((t) => ({ clips: [], volume: 0.85, panning: 0, mute: 0, solo: 0, ...t })),
+    listening: new Set(), // 'track:prop'
     playingClips: {}, // track index -> clip name
     backToArranger: false,
     events: [], // what the bridge asked for, for tests
@@ -2100,6 +2236,14 @@ function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 
     cue_points: () => song.cues.flatMap(([n, t]) => [n, osc.f(t)]),
   };
 
+  // Change a track's mixer value (as if done in Live) and tell any listener.
+  function setTrack(i, prop, v) {
+    const t = song.tracks[i];
+    if (!t) return;
+    t[prop] = v;
+    if (song.listening.has(`${i}:${prop}`)) reply(`/live/track/get/${prop}`, [i, prop === 'volume' || prop === 'panning' ? osc.f(v) : v]);
+  }
+
   function jumpTo(to) {
     if (!song.playing) { song.time = song.marker = to; song.stopPos = null; song.jumps.push({ to, at: to }); return; }
     if (!quantBeats()) { song.time = to; song.jumps.push({ to, at: song.time }); return; }
@@ -2112,6 +2256,17 @@ function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 
       if (log && !address.includes('/get/')) console.log('←', address, args.join(' '));
       const v = args[0];
       if (address === '/live/test') { reply('/live/test', ['ok']); continue; }
+      // Track mixer: get / set / start_listen for volume, panning, mute, solo (+ get color)
+      const tm = address.match(/^\/live\/track\/(get|set|start_listen)\/(volume|panning|mute|solo|color)$/);
+      if (tm) {
+        const [, verb, prop] = tm;
+        const t = song.tracks[args[0]];
+        if (!t) continue;
+        if (verb === 'get') reply(address, [args[0], prop === 'volume' || prop === 'panning' ? osc.f(t[prop]) : t[prop]]);
+        else if (verb === 'set') { setTrack(args[0], prop, prop === 'mute' || prop === 'solo' ? (args[1] ? 1 : 0) : args[1]); song.events.push(['track', t.name, prop, args[1]]); }
+        else song.listening.add(`${args[0]}:${prop}`);
+        continue;
+      }
       if (address === '/live/track/get/clips/name') {
         const t = song.tracks[v];
         if (t) reply(address, [v, ...t.clips.map((c) => c || '')]);
@@ -2188,6 +2343,7 @@ function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 
 
   return new Promise((resolve) => sock.bind(port, () => resolve({
     song,
+    setTrack,
     close: () => { clearInterval(timer); sock.close(); },
   })));
 }
@@ -2268,7 +2424,7 @@ ready.then(() => {
     },
   };
 
-  const prefs = Object.assign({ view: 'performance', jump: 'dynamic', expand: true, both: false, lock: false, beats: true }, store.get('prefs', {}));
+  const prefs = Object.assign({ view: 'performance', jump: 'dynamic', expand: true, both: false, lock: false, beats: true, mixLock: false }, store.get('prefs', {}));
   const opened = new Set(); // songs expanded by hand
   let st = null, editing = false, listKey = '', barKey = '';
 
@@ -2383,7 +2539,12 @@ ready.then(() => {
     if (el('[data-plan]')) return pcoStep('review', { st: pcoState.st, plan: el('[data-plan]').dataset.plan });
     if (el('#pcoImport')) return pcoImport();
     if (el('#doneBtn')) return setEditing(false);
-    if (el('.views button')) { prefs.view = el('.views button').dataset.view; return savePrefs(); }
+    if (el('.views button')) {
+      prefs.view = el('.views button').dataset.view;
+      savePrefs();
+      if (prefs.view === 'mixer' && st) { send({ type: 'mixerOpen' }); renderMixer(st); }
+      return;
+    }
     if (!st) return;
     if (el('[data-cmd]')) return send({ type: el('[data-cmd]').dataset.cmd });
     if (el('#playBtn')) return send({ type: st.playing ? 'stop' : 'play' });
@@ -2528,6 +2689,7 @@ ready.then(() => {
     renderSetlist(s, song, inSong);
     renderCountdown();
     renderPcoLive();
+    if (prefs.view === 'mixer') renderMixer(s);
   }
 
   function renderPerformance(s, song, inSong, cur, inLoop) {
@@ -2866,6 +3028,143 @@ ready.then(() => {
     send({ type: 'newSetlist', name });
   });
   $('targetInput').addEventListener('change', () => send({ type: 'setTarget', time: $('targetInput').value || null }));
+
+  // ---- mixer ----
+  // Strips are built once per track list; values update in place. While a fader
+  // or pan is being moved here, this page's value wins over Live's replies.
+  const panText = (p) => (Math.abs(p) < 0.005 ? 'C' : `${Math.round(Math.abs(p) * 50)}${p < 0 ? 'L' : 'R'}`);
+  const hex = (n) => (n === null || n === undefined ? null : `#${(Number(n) & 0xffffff).toString(16).padStart(6, '0')}`);
+  const darkText = (h) => { const n = parseInt(h.slice(1), 16); return ((n >> 16) * 0.299 + ((n >> 8) & 255) * 0.587 + (n & 255) * 0.114) > 150; };
+  let mixKey = '';
+  const moving = {}; // 'track:prop' -> value while being dragged here
+
+  function renderMixer(s) {
+    const list = (s.mixer && s.mixer.tracks) || [];
+    $('mixSub').textContent = list.length ? `${list.length} tracks` : '';
+    $('mixLock').classList.toggle('on', !!prefs.mixLock);
+    $('mixLock').setAttribute('aria-pressed', String(!!prefs.mixLock));
+    $('mixLock').textContent = prefs.mixLock ? 'Locked' : 'Lock';
+    $('strips').classList.toggle('locked', !!prefs.mixLock);
+    const key = JSON.stringify(list.map((t) => [t.name, t.color]));
+    if (key !== mixKey) {
+      mixKey = key;
+      $('strips').innerHTML = list.length ? list.map((t) => {
+        const c = hex(t.color);
+        return `<div class="strip" data-t="${t.index}" style="${c ? `--tc:${c};--tcText:${darkText(c) ? '#111' : '#fff'}` : ''}">
+          <div class="pan" data-pan tabindex="0" role="slider" aria-label="Pan ${esc(t.name)}" aria-valuemin="-50" aria-valuemax="50"><div class="panbar"></div><span class="val">C</span></div>
+          <div class="ms"><button class="m" data-mute aria-pressed="false" aria-label="Mute ${esc(t.name)}">M</button><button class="s" data-solo aria-pressed="false" aria-label="Solo ${esc(t.name)}">S</button></div>
+          <div class="fader" data-fader tabindex="0" role="slider" aria-label="Volume ${esc(t.name)}" aria-valuemin="0" aria-valuemax="100"><div class="rail"><div class="lvl"></div><div class="unity"></div></div><div class="cap"></div></div>
+          <div class="nm" title="${esc(t.name)}">${esc(t.name)}</div>
+        </div>`;
+      }).join('') : '<div class="mixempty">No tracks yet. Waiting for Live…</div>';
+    }
+    const anySolo = list.some((t) => t.solo);
+    $('soloClear').hidden = !anySolo;
+    for (const el of $('strips').querySelectorAll('.strip')) {
+      const t = list[Number(el.dataset.t)];
+      if (!t) continue;
+      const vol = moving[`${t.index}:volume`] ?? t.volume ?? 0;
+      const pan = moving[`${t.index}:pan`] ?? t.pan ?? 0;
+      el.querySelector('.cap').style.bottom = `${vol * 100}%`;
+      el.querySelector('.lvl').style.height = `${vol * 100}%`;
+      el.querySelector('[data-fader]').setAttribute('aria-valuenow', String(Math.round(vol * 100)));
+      const bar = el.querySelector('.pan .panbar');
+      bar.style.left = `${50 + Math.min(0, pan) * 50}%`;
+      bar.style.width = `${Math.abs(pan) * 50}%`;
+      el.querySelector('.pan .val').textContent = panText(pan);
+      el.querySelector('[data-pan]').setAttribute('aria-valuenow', String(Math.round(pan * 50)));
+      el.querySelector('[data-mute]').setAttribute('aria-pressed', String(!!t.mute));
+      el.querySelector('[data-solo]').setAttribute('aria-pressed', String(!!t.solo));
+      el.classList.toggle('dim', anySolo && !t.solo);
+    }
+  }
+
+  // Throttled sending while dragging; always sends the last value.
+  const lastSent = {};
+  function sendMix(track, prop, value, final) {
+    const k = `${track}:${prop}`;
+    const now = Date.now();
+    if (!final && lastSent[k] && now - lastSent[k] < 40) return;
+    lastSent[k] = now;
+    send({ type: 'setTrack', track, [prop]: Math.round(value * 1000) / 1000 });
+  }
+
+  // Faders and pan move relative to where you touch (a tap never jumps them).
+  // Double-tap resets: fader to 0 dB (0.85), pan to centre.
+  let mixDrag = null, lastTap = { k: '', at: 0 };
+  $('strips').addEventListener('pointerdown', (e) => {
+    const ctl = e.target.closest('[data-fader], [data-pan]');
+    if (!ctl || prefs.mixLock || !st) return;
+    const track = Number(ctl.closest('.strip').dataset.t);
+    const t = st.mixer.tracks[track];
+    if (!t) return;
+    const prop = ctl.matches('[data-fader]') ? 'volume' : 'pan';
+    const k = `${track}:${prop}`;
+    e.preventDefault();
+    if (lastTap.k === k && Date.now() - lastTap.at < 320) {
+      lastTap = { k: '', at: 0 };
+      const v = prop === 'volume' ? 0.85 : 0;
+      sendMix(track, prop, v, true);
+      return;
+    }
+    lastTap = { k, at: Date.now() };
+    const rect = (prop === 'volume' ? ctl.querySelector('.rail') : ctl).getBoundingClientRect();
+    mixDrag = { ctl, track, prop, k, start: prop === 'volume' ? e.clientY : e.clientX, from: (prop === 'volume' ? t.volume : t.pan) ?? 0, size: prop === 'volume' ? rect.height : rect.width / 2 };
+    moving[k] = mixDrag.from;
+    ctl.classList.add('moving');
+    try { ctl.setPointerCapture(e.pointerId); } catch {}
+  });
+  $('strips').addEventListener('pointermove', (e) => {
+    if (!mixDrag) return;
+    const d = mixDrag.prop === 'volume' ? (mixDrag.start - e.clientY) / mixDrag.size : (e.clientX - mixDrag.start) / mixDrag.size;
+    const v = mixDrag.prop === 'volume' ? Math.min(1, Math.max(0, mixDrag.from + d)) : Math.min(1, Math.max(-1, mixDrag.from + d));
+    moving[mixDrag.k] = v;
+    sendMix(mixDrag.track, mixDrag.prop, v, false);
+    renderMixer(st);
+  });
+  const endMix = () => {
+    if (!mixDrag) return;
+    const { k, track, prop, ctl } = mixDrag;
+    if (moving[k] !== undefined && moving[k] !== mixDrag.from) sendMix(track, prop, moving[k], true);
+    mixDrag = null;
+    ctl.classList.remove('moving');
+    setTimeout(() => { delete moving[k]; if (st) renderMixer(st); }, 400); // let Live's reply catch up
+  };
+  $('strips').addEventListener('pointerup', endMix);
+  $('strips').addEventListener('pointercancel', endMix);
+  $('strips').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-mute], [data-solo]');
+    if (!b || prefs.mixLock || !st) return;
+    const track = Number(b.closest('.strip').dataset.t);
+    const prop = b.matches('[data-mute]') ? 'mute' : 'solo';
+    send({ type: 'setTrack', track, [prop]: b.getAttribute('aria-pressed') !== 'true' });
+  });
+  // Arrow keys on a focused fader or pan (and keep them from changing songs).
+  $('strips').addEventListener('keydown', (e) => {
+    const ctl = e.target.closest('[data-fader], [data-pan]');
+    if (!ctl || !st) return;
+    const track = Number(ctl.closest('.strip').dataset.t);
+    const t = st.mixer.tracks[track];
+    const prop = ctl.matches('[data-fader]') ? 'volume' : 'pan';
+    const step = e.shiftKey ? 0.05 : 0.01;
+    const cur = (prop === 'volume' ? t.volume : t.pan) ?? 0;
+    const dir = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 }[e.key];
+    let v = null;
+    if (dir) v = cur + dir * step;
+    else if (e.key === 'Home') v = prop === 'volume' ? 0.85 : 0;
+    if (v === null) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (prefs.mixLock) return;
+    sendMix(track, prop, prop === 'volume' ? Math.min(1, Math.max(0, v)) : Math.min(1, Math.max(-1, v)), true);
+  });
+  $('mixLock').addEventListener('click', () => { prefs.mixLock = !prefs.mixLock; savePrefs(); if (st) renderMixer(st); });
+  $('soloClear').addEventListener('click', () => {
+    if (!st || prefs.mixLock) return;
+    st.mixer.tracks.filter((t) => t.solo).forEach((t) => send({ type: 'setTrack', track: t.index, solo: false }));
+  });
+  // Tell the bridge the Mixer is on screen, so it reads Live more often.
+  setInterval(() => { if (prefs.view === 'mixer' && !document.hidden && st) send({ type: 'mixerOpen' }); }, 2000);
 
   applyPrefs();
   transport.subscribe(render, () => { $('dot').classList.remove('on'); $('dot').title = 'Bridge offline, retrying…'; });

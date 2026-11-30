@@ -52,9 +52,18 @@ function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 
     metronome: false,
     // Tracks; "Pads" holds one Session clip per key (two slots left empty).
     tracks: [
-      { name: 'Click', clips: ['4/4', null, '6/8 Click', '3/4'] },
-      { name: 'Pads', clips: ['C', null, 'C#', 'D', 'Eb Pad', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'] },
-    ],
+      { name: 'Click', clips: ['4/4', null, '6/8 Click', '3/4'], color: 0x8f8f8f },
+      { name: 'Pads', clips: ['C', null, 'C#', 'D', 'Eb Pad', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'], color: 0x5480e4 },
+      { name: 'Drums', color: 0xff3a34 },
+      { name: 'Bass', color: 0xffa529 },
+      { name: 'Keys', color: 0x1aff2f },
+      { name: 'Electric Guitar', color: 0xf7f47c },
+      { name: 'Acoustic', color: 0xc49b6c },
+      { name: 'Vocals', color: 0xe553a0 },
+      { name: 'BGVs', color: 0xb677c6 },
+      { name: 'Tracks', color: 0x10a4ee },
+    ].map((t) => ({ clips: [], volume: 0.85, panning: 0, mute: 0, solo: 0, ...t })),
+    listening: new Set(), // 'track:prop'
     playingClips: {}, // track index -> clip name
     backToArranger: false,
     events: [], // what the bridge asked for, for tests
@@ -85,6 +94,14 @@ function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 
     cue_points: () => song.cues.flatMap(([n, t]) => [n, osc.f(t)]),
   };
 
+  // Change a track's mixer value (as if done in Live) and tell any listener.
+  function setTrack(i, prop, v) {
+    const t = song.tracks[i];
+    if (!t) return;
+    t[prop] = v;
+    if (song.listening.has(`${i}:${prop}`)) reply(`/live/track/get/${prop}`, [i, prop === 'volume' || prop === 'panning' ? osc.f(v) : v]);
+  }
+
   function jumpTo(to) {
     if (!song.playing) { song.time = song.marker = to; song.stopPos = null; song.jumps.push({ to, at: to }); return; }
     if (!quantBeats()) { song.time = to; song.jumps.push({ to, at: song.time }); return; }
@@ -97,6 +114,17 @@ function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 
       if (log && !address.includes('/get/')) console.log('←', address, args.join(' '));
       const v = args[0];
       if (address === '/live/test') { reply('/live/test', ['ok']); continue; }
+      // Track mixer: get / set / start_listen for volume, panning, mute, solo (+ get color)
+      const tm = address.match(/^\/live\/track\/(get|set|start_listen)\/(volume|panning|mute|solo|color)$/);
+      if (tm) {
+        const [, verb, prop] = tm;
+        const t = song.tracks[args[0]];
+        if (!t) continue;
+        if (verb === 'get') reply(address, [args[0], prop === 'volume' || prop === 'panning' ? osc.f(t[prop]) : t[prop]]);
+        else if (verb === 'set') { setTrack(args[0], prop, prop === 'mute' || prop === 'solo' ? (args[1] ? 1 : 0) : args[1]); song.events.push(['track', t.name, prop, args[1]]); }
+        else song.listening.add(`${args[0]}:${prop}`);
+        continue;
+      }
       if (address === '/live/track/get/clips/name') {
         const t = song.tracks[v];
         if (t) reply(address, [v, ...t.clips.map((c) => c || '')]);
@@ -173,6 +201,7 @@ function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 
 
   return new Promise((resolve) => sock.bind(port, () => resolve({
     song,
+    setTrack,
     close: () => { clearInterval(timer); sock.close(); },
   })));
 }
