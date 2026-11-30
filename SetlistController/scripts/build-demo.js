@@ -16,7 +16,9 @@ const pick = (re, label) => {
   if (!m) throw new Error(`build-demo: could not find ${label} in public/index.html`);
   return m[1];
 };
-const style = pick(/<style>([\s\S]*?)<\/style>/, '<style>');
+const style = pick(/<style>([\s\S]*?)<\/style>/, '<style>')
+  // Fonts as data URIs: the published demo can't load files from the Mac.
+  .replace(/url\('fonts\/([\w.-]+\.woff2)'\)/g, (m, f) => `url(data:font/woff2;base64,${fs.readFileSync(path.join(root, 'public', 'fonts', f)).toString('base64')})`);
 const main = pick(/<body>\s*([\s\S]*?)<script>/, 'page markup');
 const pageScript = pick(/<script>([\s\S]*?)<\/script>/, 'page script');
 

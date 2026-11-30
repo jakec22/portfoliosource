@@ -131,6 +131,12 @@ Everything else is in the **gear menu**:
 
 **Laptop keys:** `Space` play/stop, `→` / `Page Down` next song, `←` / `Page Up` restart, `1`–`9` sections, `L` loop, `R` restart song now, `⌘K` or `/` jump to song, `Esc` cancel the queued jump or close a panel. Most Bluetooth page-turner pedals send arrows or Page Up/Down, so they work as foot switches.
 
+## Look
+
+The app is styled to match the Jake Clover worship-musician site: black with dark grey bands, white type, square corners, and a sage-green accent for the main action. Titles use wide, heavy capitals (Archivo), labels use small spaced capitals, and details use a typewriter face (Courier Prime). Amber, blue and red are kept, muted, for queued, loop and stop, so those states stay easy to tell apart on stage.
+
+The fonts are in `public/fonts` and are served by the Mac, so the app looks the same with no internet at the venue. Both are under the SIL Open Font License.
+
 ## Setup
 
 1. Install [AbletonOSC](https://github.com/ideoforms/AbletonOSC). It's free and open source:

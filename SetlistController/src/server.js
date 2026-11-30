@@ -73,6 +73,12 @@ bridge.on('error', (err) => console.error('OSC error:', err.message));
 bridge.on('problem', (text) => console.error(`Problem: ${text}`));
 
 const server = http.createServer((req, res) => {
+  if (req.method === 'GET' && /^\/fonts\/[\w.-]+\.woff2$/.test(req.url)) {
+    const file = path.join(__dirname, '..', 'public', 'fonts', path.basename(req.url));
+    if (!fs.existsSync(file)) { res.writeHead(404); return res.end(); }
+    res.writeHead(200, { 'Content-Type': 'font/woff2', 'Cache-Control': 'max-age=86400' });
+    return fs.createReadStream(file).pipe(res);
+  }
   if (req.method === 'GET' && (req.url === '/' || req.url === '/index.html')) {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
     fs.createReadStream(page).pipe(res);
