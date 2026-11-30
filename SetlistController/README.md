@@ -41,7 +41,7 @@ The **Setlist** panel shows the songs in play order. Tap **Edit** to:
 
 ### Multiple setlists
 
-Tap the setlist name at the top of the Setlist view to switch setlists, make a new one (a copy of the current setlist), or rename or delete the current one. Each setlist has its own song order, skips, end-of-song choices and an optional **must end by** time. Song notes are shared by every setlist. Older `setlist.json` files are converted automatically into a setlist called "Main".
+Tap the setlist name at the top of the Setlist view to switch setlists, create a new one (it starts with every song from the Live set, in arrangement order, ready to reorder and skip), or rename or delete the current one. Each setlist has its own song order, skips, end-of-song choices and an optional **must end by** time. Song notes are shared by every setlist. Older `setlist.json` files are converted automatically into a setlist called "Main".
 
 These settings are saved to `setlist.json` next to the code. Set `SETLIST_FILE` to keep a different file per show. The link is the song title, so renaming a song in Live creates a new setlist entry at the end of the list. The old entry's notes stay in the file, and renaming it back brings them back.
 
@@ -247,7 +247,7 @@ The tests run the real bridge against the simulator over UDP. They check that qu
   - `{"type":"playSong","id":"Glass Harbor","at":"song"}`, `{"type":"nextSong","at":"section"}`, `{"type":"restartSong"}`. `at` is `song` (end of current song, default), `section` or `now`.
   - `{"type":"updateSong","id":"…","notes":"…","skip":false,"after":"stop"|"next"}`
   - `{"type":"moveSong","id":"…","to":0}`
-  - `{"type":"selectSetlist","name":"…"}`, `{"type":"newSetlist","name":"…"}` (copy of the current one), `{"type":"renameSetlist","to":"…"}`, `{"type":"deleteSetlist"}`
+  - `{"type":"selectSetlist","name":"…"}`, `{"type":"newSetlist","name":"…","copy":false}` (a fresh setlist; without `copy:false` it copies the current one), `{"type":"renameSetlist","to":"…"}`, `{"type":"deleteSetlist"}`
   - `{"type":"setTarget","time":"21:30"}` (or `null`), `{"type":"resetSetTimer"}`
   - `{"type":"addPadSong","title":"…","bpm":72,"sigNum":6,"sigDen":8,"key":"D","length":210}`, `{"type":"updatePadSong","id":"pad:…",…}`, `{"type":"deletePadSong","id":"pad:…"}`
   - `{"type":"setTrack","track":3,"volume":0.85}` (also `pan` −1 to 1, `mute`, `solo`). `track` is Live's track number, counting from 0, or `"master"` (volume and pan only).

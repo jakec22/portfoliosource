@@ -499,7 +499,7 @@
     <h2>Setlists</h2>
     <div id="setlistOpts"></div>
     <hr>
-    <form class="row2" id="setForm"><input id="setNameInput" placeholder="Name, e.g. Friday 45 min" maxlength="60" aria-label="Setlist name"><button type="submit">New copy</button></form>
+    <form class="row2" id="setForm"><input id="setNameInput" placeholder="Name, e.g. Friday 45 min" maxlength="60" aria-label="Setlist name"><button type="submit">New setlist</button></form>
     <div class="row2"><button type="button" id="renameBtn">Rename current</button><button type="button" class="danger" id="deleteBtn">Delete current</button></div>
     <hr>
     <div class="pcobtns">
@@ -1208,7 +1208,7 @@
     const name = $('setNameInput').value.trim();
     if (!name) return problem('Type a name for the new setlist');
     $('setNameInput').value = '';
-    send({ type: 'newSetlist', name });
+    send({ type: 'newSetlist', name, copy: false }); // a fresh setlist, not a copy
   });
   $('targetInput').addEventListener('change', () => send({ type: 'setTarget', time: $('targetInput').value || null }));
 
