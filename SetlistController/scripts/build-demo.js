@@ -73,13 +73,13 @@ define('dgram', function (module) {
 
 const boot = `
 const { LiveBridge } = require('./live');
-const { createFakeLive } = require('../sim/fake-live');
+const { createFakeLive, COUNT_IN_SET } = require('../sim/fake-live');
 const bridge = new LiveBridge();
 let fake;
 // The demo keeps the setlist in this browser instead of setlist.json.
 try { const saved = localStorage.getItem('demo-setlist'); if (saved) bridge.loadSetlist(JSON.parse(saved)); } catch {}
 bridge.on('setlist', (doc) => { try { localStorage.setItem('demo-setlist', JSON.stringify(doc)); } catch {} });
-const ready = createFakeLive({ tempo: 120 }).then((f) => { fake = f; return bridge.start(); });
+const ready = createFakeLive({ tempo: 120, ...COUNT_IN_SET }).then((f) => { fake = f; return bridge.start(); });
 
 window.SETLIST_TRANSPORT = {
   send: (cmd) => ready.then(() => { try { bridge.command(cmd); return { ok: true }; } catch (e) { return { ok: false, error: e.message }; } }),

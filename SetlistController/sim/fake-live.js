@@ -17,6 +17,17 @@ const DEMO_SET = {
   songLength: 344,
 };
 
+// The same set laid out the way most live rigs are: a one-bar count-in locator
+// (no title) before each song's first titled locator. Used by the demo.
+const COUNT_IN_SET = {
+  cues: [
+    ['Count In', 0], ['Glass Harbor: Intro', 4], ['Verse', 20], ['Chorus', 52], ['Outro', 84], ['END', 100],
+    ['Count In', 104], ['Low Orbit: Intro', 108], ['Verse', 124], ['Chorus', 156], ['Bridge', 188], ['Last Chorus', 204], ['END', 236],
+    ['Count In', 240], ['Paper Lanterns: Intro', 244], ['Verse', 260], ['Chorus', 292], ['Outro', 324], ['END', 340],
+  ],
+  songLength: 348,
+};
+
 // ignoreSetTime: behave like a Live that ignores direct playhead moves (for testing the fallback).
 function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 4, log = false, cues = DEMO_SET.cues, songLength = DEMO_SET.songLength, ignoreSetTime = false } = {}) {
   const song = {
@@ -129,8 +140,8 @@ function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 
   })));
 }
 
-module.exports = { createFakeLive };
+module.exports = { createFakeLive, DEMO_SET, COUNT_IN_SET };
 
 if (require.main === module) {
-  createFakeLive({ log: true }).then(() => console.log('Fake Live listening on UDP 11000 (3 songs, 120 BPM, 1 bar quantization)'));
+  createFakeLive({ log: true, ...COUNT_IN_SET }).then(() => console.log('Fake Live listening on UDP 11000 (3 songs with count-ins, 120 BPM, 1 bar quantization)'));
 }

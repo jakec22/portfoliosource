@@ -1,39 +1,72 @@
 // Songs come from locator names in Live's arrangement:
-//   "Title: Section"       a section of song "Title" (a new title starts a new song)
-//   "Section"              a section of the song above it (or its own song if none)
-//   "END" or "Title: END"  where the song stops; not a section
+//   "Title: Section"       a section of song "Title". The song's name always comes
+//                          from the first locator that has a "Title:" prefix.
+//   "Count In", "Click"…   a lead-in. Belongs to the next titled song and is where
+//                          that song starts, so a count-in never names the song.
+//   "Section"              any other plain name: a section of the song above it.
+//                          After an END (or at the very start) plain locators wait
+//                          for the next titled locator and join that song.
+//   "END" or "Title: END"  where the song stops; not a section.
+// A run of plain locators that never reaches a titled one is its own song, named
+// after its first locator that isn't a lead-in.
 // The setlist document ({ songs: [{ id, notes, skip, after }] }) sets the play
 // order and per-song options. Songs Live has but the document doesn't are appended.
 
 const DEFAULTS = { notes: '', skip: false, after: 'stop' }; // after: 'stop' | 'next'
+const LEAD_IN = /^(count[\s-]*(in|off)?|click|pre[\s-]*roll|lead[\s-]*in|cue|metronome|intro click)$/i;
 
 // Annotates each section with { label, songId } and returns songs in arrangement order.
 function parseSongs(sections) {
   const songs = [];
   const seen = {};
-  let cur = null;
+  let cur = null; // the titled song locators currently belong to
+  let pending = []; // plain locators waiting for the next titled one
+
+  const add = (i) => {
+    cur.sections.push(i);
+    cur.end = sections[i].end;
+    sections[i].songId = cur.id;
+  };
+  const open = (title, idxs) => {
+    seen[title] = (seen[title] || 0) + 1;
+    cur = { id: seen[title] > 1 ? `${title} (${seen[title]})` : title, title, start: sections[idxs[0]].start, end: 0, sections: [] };
+    songs.push(cur);
+    idxs.forEach(add);
+  };
+  // Plain locators that never met a title become a song of their own.
+  // Leftovers before an END stay with the open song.
+  const flush = () => {
+    if (!pending.length) return;
+    if (cur) { pending.forEach(add); pending = []; return; }
+    const named = pending.find((i) => !LEAD_IN.test(sections[i].label));
+    open(sections[named === undefined ? pending[0] : named].label, pending);
+    pending = [];
+  };
+
   for (let i = 0; i < sections.length; i++) {
     const sec = sections[i];
     const m = sec.name.match(/^(.+?)\s*:\s*(.*)$/);
     const title = m ? m[1].trim() : null;
     const label = (m ? m[2] : sec.name).trim();
+    sec.songId = null;
     if (/^end$/i.test(label)) {
       sec.label = 'End';
-      sec.songId = null;
+      flush();
       cur = null;
       continue;
     }
-    if (!cur || (title && title !== cur.title)) {
-      const t = title || label;
-      seen[t] = (seen[t] || 0) + 1;
-      cur = { id: seen[t] > 1 ? `${t} (${seen[t]})` : t, title: t, start: sec.start, end: sec.end, sections: [] };
-      songs.push(cur);
+    sec.label = label || title;
+    if (title) {
+      if (cur && cur.title === title) { pending.forEach(add); add(i); }
+      else open(title, [...pending, i]);
+      pending = [];
+    } else if (cur && !pending.length && !LEAD_IN.test(label)) {
+      add(i);
+    } else {
+      pending.push(i);
     }
-    cur.sections.push(i);
-    cur.end = sec.end;
-    sec.label = label || cur.title;
-    sec.songId = cur.id;
   }
+  flush();
   return songs;
 }
 

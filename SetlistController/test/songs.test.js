@@ -15,15 +15,37 @@ async function until(fn, ms = 15000) {
 const secs = (names) => names.map((name, i) => ({ name, start: i * 16, end: (i + 1) * 16 }));
 
 test('parseSongs groups locators into songs', () => {
-  const sections = secs(['A: Intro', 'Verse', 'A: Chorus', 'END', 'Loose', 'B: Intro', 'B: END', 'A: Intro']);
+  const sections = secs(['A: Intro', 'Verse', 'A: Chorus', 'END', 'Loose', 'Tail', 'END', 'B: Intro', 'B: END', 'A: Intro']);
   const songs = parseSongs(sections);
   assert.deepStrictEqual(songs.map((s) => [s.id, s.sections, s.start, s.end]), [
     ['A', [0, 1, 2], 0, 48],
-    ['Loose', [4], 64, 80],
-    ['B', [5], 80, 96],
-    ['A (2)', [7], 112, 128],
+    ['Loose', [4, 5], 64, 96],
+    ['B', [7], 112, 128],
+    ['A (2)', [9], 144, 160],
   ]);
-  assert.deepStrictEqual(sections.map((s) => s.label), ['Intro', 'Verse', 'Chorus', 'End', 'Loose', 'Intro', 'End', 'Intro']);
+  assert.deepStrictEqual(sections.map((s) => s.label), ['Intro', 'Verse', 'Chorus', 'End', 'Loose', 'Tail', 'End', 'Intro', 'End', 'Intro']);
+});
+
+test('a count-in never names the song; it starts the next titled song', () => {
+  // Count-in at bar 1, then the titled sections. No END between songs.
+  const sections = secs(['Count In', 'Glass Harbor: Intro', 'Verse', 'Chorus', 'Count In', 'Low Orbit: Intro', 'Low Orbit: Verse', 'END']);
+  const songs = parseSongs(sections);
+  assert.deepStrictEqual(songs.map((s) => [s.title, s.sections, s.start]), [
+    ['Glass Harbor', [0, 1, 2, 3], 0],
+    ['Low Orbit', [4, 5, 6], 64],
+  ]);
+  assert.strictEqual(sections[0].label, 'Count In');
+  assert.strictEqual(sections[4].songId, 'Low Orbit');
+
+  // After an END, any plain locators wait for the next title.
+  const s2 = secs(['A: Intro', 'END', 'Click', 'Pad swell', 'B: Verse', 'END']);
+  assert.deepStrictEqual(parseSongs(s2).map((s) => [s.title, s.sections]), [['A', [0]], ['B', [2, 3, 4]]]);
+
+  // A trailing click before END stays with its song.
+  assert.deepStrictEqual(parseSongs(secs(['A: Intro', 'Click', 'END'])).map((s) => [s.title, s.sections]), [['A', [0, 1]]]);
+
+  // A song with only plain names is named after its first non-count-in locator.
+  assert.deepStrictEqual(parseSongs(secs(['Count In', 'Interlude', 'Drone', 'END'])).map((s) => s.title), ['Interlude']);
 });
 
 test('orderSongs follows the setlist and appends new songs', () => {

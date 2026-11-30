@@ -20,12 +20,15 @@ Name your locators in Live's Arrangement View like this:
 
 | Locator name | Meaning |
 |---|---|
-| `Glass Harbor: Intro` | The first section of the song "Glass Harbor" |
+| `Count In` | A count-in or click bar. It belongs to the song that follows, and the song starts here, but it never gives the song its name |
+| `Glass Harbor: Intro` | The first locator with a title. This is where the song gets its name |
 | `Glass Harbor: Chorus` | Another section of the same song |
 | `Chorus` | A plain name is a section of the song above it |
 | `END` | Where the song stops. The space until the next song isn't played |
 
-A locator with a new title before the colon starts a new song.
+The song's name comes from the first locator with a `Title:` prefix, not from the first locator, so put your count-in at bar 1 and name it however you like. Names treated as count-ins: `Count In`, `Count`, `Count Off`, `Click`, `Pre Roll`, `Lead In`, `Cue`, `Metronome`. You can also give a count-in the title, for example `Glass Harbor: Count In`.
+
+Any other plain locators right after an `END` wait for the next titled locator and join that song. A locator with a new title before the colon starts a new song.
 
 The **Setlist** panel shows the songs in play order. Tap **Edit** to:
 - reorder songs by dragging the handle on the right (or with ↑/↓). The play order is independent of the arrangement. Each song stays linked to its own locators by name, so it keeps working if you reorder the setlist, move songs around in Live, or change their lengths. Notes, skip and end-of-song settings move with the song, and a queued jump follows its section.

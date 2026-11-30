@@ -467,7 +467,7 @@
       listKey = key;
       let n = 0;
       $('songs').innerHTML = !s.songs.length
-        ? `<div class="empty">No songs yet. In Live's Arrangement View, name locators like <b>Song Title: Verse</b>, and add one named <b>END</b> where each song stops.</div>`
+        ? `<div class="empty">No songs yet. In Live's Arrangement View, name a locator in each song <b>Song Title: Intro</b> (a count-in before it can be called just <b>Count In</b>), and add one named <b>END</b> where each song stops.</div>`
         : s.songs.map((x, i) => {
           const num = x.skip ? '–' : ++n;
           const head = `<div class="row"><div class="fill"></div><span class="num">${num}</span><span class="t">${esc(x.title)}</span><span class="d">${clock(sec2(x.end - x.start))}</span>${editing ? `<button class="grip" aria-label="Drag to reorder"><svg viewBox="0 0 24 24"><path d="M9 5a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3Zm6 0a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3ZM9 10.5a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3Zm6 0a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3ZM9 16a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3Zm6 0a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3Z"/></svg></button>` : `<button class="chev" aria-label="Show sections"><svg viewBox="0 0 24 24"><path d="m9 6-1.4 1.4 4.6 4.6-4.6 4.6L9 18l6-6z"/></svg></button>`}</div>`;
