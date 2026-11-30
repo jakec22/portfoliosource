@@ -32,7 +32,7 @@ const COUNT_IN_SET = {
 // ignoreSetTime: behave like a Live that ignores direct playhead moves (for testing the fallback).
 // masterAddon: behave like AbletonOSC with the "master" add-on (npm run patch-abletonosc).
 // Without it, requests for track "master" get no reply, like real AbletonOSC.
-// cuesTrack: add a "Cues" MIDI track; cue clips the bridge writes there are
+// cuesTrack: add a "Cues" MIDI track (true, or an array of the clip names already on it); cue clips the bridge writes there are
 // recorded in song.cuesPlayed when Live would start them.
 function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 4, log = false, cues = DEMO_SET.cues, songLength = DEMO_SET.songLength, ignoreSetTime = false, masterAddon = true, cuesTrack = false } = {}) {
   const song = {
@@ -66,7 +66,8 @@ function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 
       { name: 'Vocals', color: 0xe553a0 },
       { name: 'BGVs', color: 0xb677c6 },
       { name: 'Tracks', color: 0x10a4ee },
-      ...(cuesTrack ? [{ name: 'Cues', color: 0xd4d4d0 }] : []),
+      // The Cues track holds one clip of its own (a static cue track) in slot 0, to prove it's left alone.
+      ...(cuesTrack ? [{ name: 'Cues', color: 0xd4d4d0, clips: Array.isArray(cuesTrack) ? cuesTrack : ['Static cues'] }] : []),
     ].map((t) => ({ clips: [], volume: 0.85, panning: 0, mute: 0, solo: 0, ...t })),
     listening: new Set(), // 'track:prop'
     slotClips: {}, // 'track:slot' -> { notes, looping, endMarker, launchQuant } (clips the bridge creates)
@@ -145,10 +146,26 @@ function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 
       if (address === '/live/test') { reply('/live/test', ['ok']); continue; }
       // Track mixer: get / set / start_listen for volume, panning, mute, solo (+ get color)
       // Clips the bridge creates and writes (the Cues track)
-      if (address === '/live/clip_slot/create_clip') { const k = `${args[0]}:${args[1]}`; if (!song.slotClips[k]) song.slotClips[k] = { notes: [], looping: true, endMarker: args[2], launchQuant: 0 }; continue; }
-      if (address === '/live/clip_slot/delete_clip') { delete song.slotClips[`${args[0]}:${args[1]}`]; continue; }
-      const cs = address.match(/^\/live\/clip\/set\/(looping|launch_quantization|end_marker|loop_end)$/);
-      if (cs) { const c = song.slotClips[`${args[0]}:${args[1]}`]; if (c) c[{ looping: 'looping', launch_quantization: 'launchQuant', end_marker: 'endMarker', loop_end: 'loopEnd' }[cs[1]]] = args[2]; continue; }
+      const userClip = (t, s) => song.tracks[t] && song.tracks[t].clips[s];
+      if (address === '/live/clip_slot/create_clip') {
+        const k = `${args[0]}:${args[1]}`;
+        if (userClip(args[0], args[1])) { song.events.push(['touchedUserClip', song.tracks[args[0]].name, 'create']); continue; } // Live would refuse
+        if (!song.slotClips[k]) song.slotClips[k] = { notes: [], looping: true, endMarker: args[2], launchQuant: 0, name: '' };
+        continue;
+      }
+      if (address === '/live/clip_slot/delete_clip') {
+        if (userClip(args[0], args[1])) song.events.push(['touchedUserClip', song.tracks[args[0]].name, 'delete']);
+        delete song.slotClips[`${args[0]}:${args[1]}`];
+        continue;
+      }
+      const cs = address.match(/^\/live\/clip\/set\/(looping|launch_quantization|end_marker|loop_end|name)$/);
+      if (cs) {
+        if (userClip(args[0], args[1])) { song.events.push(['touchedUserClip', song.tracks[args[0]].name, cs[1]]); continue; }
+        const c = song.slotClips[`${args[0]}:${args[1]}`];
+        if (c) c[{ looping: 'looping', launch_quantization: 'launchQuant', end_marker: 'endMarker', loop_end: 'loopEnd', name: 'name' }[cs[1]]] = args[2];
+        continue;
+      }
+      if ((address === '/live/clip/remove/notes' || address === '/live/clip/add/notes') && userClip(args[0], args[1])) { song.events.push(['touchedUserClip', song.tracks[args[0]].name, 'notes']); continue; }
       if (address === '/live/clip/remove/notes') { const c = song.slotClips[`${args[0]}:${args[1]}`]; if (c) c.notes = []; continue; }
       if (address === '/live/clip/add/notes') {
         const c = song.slotClips[`${args[0]}:${args[1]}`];
@@ -178,7 +195,10 @@ function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 
       }
       if (address === '/live/track/get/clips/name') {
         const t = song.tracks[v];
-        if (t) reply(address, [v, ...t.clips.map((c) => c || '')]);
+        if (t) {
+          const n = Math.max(t.clips.length, 8);
+          reply(address, [v, ...Array.from({ length: n }, (_, i) => t.clips[i] || (song.slotClips[`${v}:${i}`] || {}).name || '')]);
+        }
         continue;
       }
       const get = address.match(/^\/live\/song\/get\/(\w+)$/);

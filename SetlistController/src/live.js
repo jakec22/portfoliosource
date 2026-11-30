@@ -42,7 +42,9 @@ class LiveBridge extends EventEmitter {
     this.jumpInFlightUntil = 0; // wall-clock ms; a sent jump hasn't landed yet
     this.padClips = {}; // key -> clip slot index on the Pads track
     this.cueMap = DEFAULT_MAP; // cue word / count -> Drum Rack note
-    this.cueSlot = 0; // the two clip slots on the Cues track take turns
+    this.cueSlot = 0; // the two cue clips take turns
+    this.cueSlots = null; // [slotA, slotB] on the Cues track: clips this app made (named "Setlist cue …")
+    this.cueSlotNames = null; // clip names on the Cues track, from Live
     this.cueArmed = null; // { key, slot } the cue already launched for the coming change
     this.clickClips = {}; // '6/8' -> clip slot index on the Click track
     this.saved = null; // Live's tempo / time signature / metronome before a click & pad song
@@ -135,6 +137,7 @@ class LiveBridge extends EventEmitter {
           this.send(GET('track_names'));
           if (this.state.padRig.track !== null) this.send('/live/track/get/clips/name', [this.state.padRig.track]);
           if (this.state.padRig.clickTrack !== null) this.send('/live/track/get/clips/name', [this.state.padRig.clickTrack]);
+          if (this.state.cues.track !== null) this.send('/live/track/get/clips/name', [this.state.cues.track]);
         });
         every(1000, () => this.send(GET('metronome')));
         // Level meters: only while the Mixer is open. Ask for every track's level,
@@ -221,8 +224,14 @@ class LiveBridge extends EventEmitter {
         const find = (re) => { const i = args.findIndex((n) => typeof n === 'string' && re.test(n)); return i >= 0 ? i : null; };
         const track = find(/^\s*pads?\s*$/i);
         const clickTrack = find(/^\s*click(\s*track)?\s*$/i);
-        const cuesTrack = find(/^\s*cues?\s*$/i);
-        if (cuesTrack !== s.cues.track) { s.cues = { ...s.cues, track: cuesTrack }; if (cuesTrack !== null) this._setupCueClips(); }
+        let cuesTrack = find(/^\s*cues?\s*$/i);
+        if (cuesTrack !== null && (cuesTrack === track || cuesTrack === clickTrack)) cuesTrack = null; // never the Pads or Click track
+        if (cuesTrack !== s.cues.track) {
+          s.cues = { ...s.cues, track: cuesTrack };
+          this.cueSlots = null;
+          this.cueSlotNames = null;
+          if (cuesTrack !== null) this.send('/live/track/get/clips/name', [cuesTrack]);
+        }
         s.padRig = { ...s.padRig, track, clickTrack };
         this._mixerTracks(args);
         if (track === null) { this.padClips = {}; s.padRig.keys = []; }
@@ -242,6 +251,9 @@ class LiveBridge extends EventEmitter {
           });
           this.clickClips = clips;
           s.padRig = { ...s.padRig, meters: Object.keys(clips) };
+        } else if (track === s.cues.track) {
+          this.cueSlotNames = names.map((n) => (typeof n === 'string' ? n : ''));
+          if (!this.cueSlots) this._setupCueClips();
         } else if (track === s.padRig.track) {
           names.forEach((n, slot) => { const k = typeof n === 'string' ? keyRoot(n) : ''; if (k && !(k in clips)) clips[k] = slot; });
           this.padClips = clips;
@@ -449,14 +461,32 @@ class LiveBridge extends EventEmitter {
 
   // Two empty MIDI clips on the Cues track: not looped, and launched on the next
   // bar line whatever Live's global quantization is (1 Bar = 5).
+  // Two cue clips on the Cues track, made by this app in EMPTY slots and named
+  // "Setlist cue A" / "Setlist cue B". Clips it finds with those names are
+  // reused. It never deletes or changes any other clip.
   _setupCueClips() {
     const t = this.state.cues.track;
-    for (const slot of [0, 1]) {
-      this.send('/live/clip_slot/delete_clip', [t, slot]);
+    const names = this.cueSlotNames;
+    if (t === null || !names) return;
+    const MARK = ['Setlist cue A', 'Setlist cue B'];
+    const slots = MARK.map((m) => names.indexOf(m));
+    const free = names.map((n, i) => (n ? -1 : i)).filter((i) => i >= 0);
+    for (let k = 0; k < 2; k++) {
+      if (slots[k] >= 0) continue;
+      const slot = free.shift();
+      if (slot === undefined) {
+        this._error('Voice cues need two empty clip slots on the Cues track. Add scenes in Live, or clear two slots on that track.');
+        this.cueSlots = null;
+        return;
+      }
+      slots[k] = slot;
+      names[slot] = MARK[k];
       this.send('/live/clip_slot/create_clip', [t, slot, osc.f(4)]);
+      this.send('/live/clip/set/name', [t, slot, MARK[k]]);
       this.send('/live/clip/set/looping', [t, slot, 0]);
       this.send('/live/clip/set/launch_quantization', [t, slot, 5]);
     }
+    this.cueSlots = slots;
     this.cueArmed = null;
   }
 
@@ -485,7 +515,7 @@ class LiveBridge extends EventEmitter {
   _checkCues() {
     const s = this.state;
     const c = s.cues;
-    if (!c.on || c.track === null || !s.playing || s.pad) return;
+    if (!c.on || c.track === null || !this.cueSlots || !s.playing || s.pad) return;
     const bar = this.barBeats();
     const change = this._boundary();
     if (!Number.isFinite(change)) return;
@@ -502,7 +532,8 @@ class LiveBridge extends EventEmitter {
       return;
     }
     const { word, notes, length } = cueNotes(label, s.sigNum, s.sigDen, this.cueMap);
-    const slot = (this.cueSlot = this.cueSlot ? 0 : 1);
+    this.cueSlot = this.cueSlot ? 0 : 1;
+    const slot = this.cueSlots[this.cueSlot]; // only ever a clip this app made
     this.send('/live/clip/remove/notes', [c.track, slot]);
     this.send('/live/clip/set/loop_end', [c.track, slot, osc.f(length)]);
     this.send('/live/clip/set/end_marker', [c.track, slot, osc.f(length)]);

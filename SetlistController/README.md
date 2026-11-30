@@ -112,7 +112,7 @@ Unlike a cues track in the arrangement, it follows what's really going to happen
    | 43 G1 | Tag | 51 D#2 | Down | 60–71 C3–B3 | counts 1–12 |
 
    If your slices are on other notes, create `cues.json` next to the code with just the ones that differ, for example `{ "Chorus": 40, "2": 61 }`, and restart `npm start`.
-3. Leave the Cues track's first two clip slots free. The app creates and rewrites two short MIDI clips there. They play once, aren't looped, and are set to launch on the next bar line, so the timing comes from Live, not the network.
+3. Leave at least two empty clip slots on the Cues track (any scenes). The app makes two short MIDI clips there, named **Setlist cue A** and **Setlist cue B**, and only ever rewrites those two. They play once, aren't looped, and are set to launch on the next bar line, so the timing comes from Live, not the network. **The app never deletes or changes any other clip** (your pads, click and static cue clips are left exactly as they are). If the Cues track has no empty slots, voice cues stay off and the app tells you why.
 
 Section names map to cue words automatically: "Verse 2" → Verse, "PRE CHORUS" → Pre-Chorus. A name with no matching word (for example "Synth Riff") gets just the count, "1, 2, 3, 4". Turn cues on or off in the gear menu with **Voice cues**. The gear menu and `npm run probe` show whether the Cues track was found.
 
