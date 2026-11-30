@@ -97,14 +97,14 @@ function parseSongs(sections) {
 
 function normalizeDoc(doc) {
   if (doc && doc.version === 2 && Array.isArray(doc.setlists) && doc.setlists.length) {
-    const out = { version: 2, active: doc.active, notes: { ...(doc.notes || {}) }, pcoLinks: { ...(doc.pcoLinks || {}) }, padSongs: cleanPadSongs(doc.padSongs), liveTemplate: typeof doc.liveTemplate === 'string' ? doc.liveTemplate : null, setlists: doc.setlists.map(cleanSetlist) };
+    const out = { version: 2, active: doc.active, notes: { ...(doc.notes || {}) }, pcoLinks: { ...(doc.pcoLinks || {}) }, padSongs: cleanPadSongs(doc.padSongs), liveTemplate: typeof doc.liveTemplate === 'string' ? doc.liveTemplate : null, padFade: cleanFade(doc.padFade), setlists: doc.setlists.map(cleanSetlist) };
     if (!out.setlists.some((x) => x.name === out.active)) out.active = out.setlists[0].name;
     return out;
   }
   const v1 = (doc && Array.isArray(doc.songs) && doc.songs) || [];
   const notes = {};
   for (const e of v1) if (e.notes) notes[e.id] = e.notes;
-  return { version: 2, active: 'Main', notes, pcoLinks: {}, padSongs: {}, liveTemplate: null, setlists: [cleanSetlist({ name: 'Main', songs: v1 })] };
+  return { version: 2, active: 'Main', notes, pcoLinks: {}, padSongs: {}, liveTemplate: null, padFade: cleanFade(null), setlists: [cleanSetlist({ name: 'Main', songs: v1 })] };
 }
 
 // ---- click & pad songs -------------------------------------------------------
@@ -152,6 +152,12 @@ const newPadId = (taken) => {
 
 // Shapes a catalog entry like a Live song so the setlist can hold either.
 const padAsSong = (id, p) => ({ id, kind: 'pad', title: p.title, bpm: p.bpm, sigNum: p.sigNum, sigDen: p.sigDen, padKey: p.key, length: p.length, start: null, end: null, sections: [] });
+
+// Pad fade times in seconds (0 = no fade).
+function cleanFade(f) {
+  const n = (v, d) => (Number.isFinite(Number(v)) && v !== null && v !== '' ? Math.min(20, Math.max(0, Math.round(Number(v) * 10) / 10)) : d);
+  return { in: n(f && f.in, 4), out: n(f && f.out, 4) };
+}
 
 const str = (v, max = 200) => (v === null || v === undefined ? '' : String(v)).slice(0, max);
 

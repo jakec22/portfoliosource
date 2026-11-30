@@ -22,6 +22,7 @@ test('break between songs', async (t) => {
   const s = bridge.state;
   await until(() => s.connected && s.songs.length === 3);
   const title = () => s.songs[s.currentSong] && s.songs[s.currentSong].title;
+  bridge.command({ type: 'setPadFade', in: 0, out: 0 }); // these tests check exact Live messages; fades are tested in padfade.test.js
 
   bridge.command({ type: 'updateSong', id: 'Glass Harbor', after: 'gap', gap: 2 });
   assert.deepStrictEqual([s.songs[0].after, s.songs[0].gap], ['gap', 2]);

@@ -38,6 +38,8 @@ test('click & pad songs play through Live', async (t) => {
   assert.deepStrictEqual([s.padRig.clickTrack, s.padRig.track, s.padRig.clickArea, s.padRig.meters], [0, 1, 352, ['4/4', '6/8', '3/4']]);
   const title = () => s.songs[s.currentSong] && s.songs[s.currentSong].title;
   const ev = () => live.song.events.splice(0);
+  bridge.command({ type: 'setPadFade', in: 0, out: 0 }); // these tests check exact Live messages; fades are tested in padfade.test.js
+
   const clips = () => live.song.playingClips;
 
   bridge.command({ type: 'addPadSong', title: 'Interlude', bpm: 90, sigNum: 6, sigDen: 8, key: 'Eb', after: 'Glass Harbor' });

@@ -396,6 +396,9 @@
   .lsbox .note2 b { color: var(--text); font-weight: 700; }
   .linkbtn { color: var(--accent); font-family: var(--mono); font-size: 12px; text-decoration: underline; padding: 0; }
   .pcobtns button:disabled { opacity: 0.4; }
+  .fades { padding: 6px 10px 8px; gap: 14px; }
+  .fades label { display: flex; align-items: center; gap: 6px; font-family: var(--display); font-stretch: 112%; text-transform: uppercase; letter-spacing: 0.05em; font-size: 11px; font-weight: 700; color: var(--text); }
+  .fades input { width: 4.2em; flex: none !important; text-align: right; }
   .buildid { padding: 10px 10px 4px; font-family: var(--mono); font-size: 11px; color: var(--faint); }
   .buildid:empty { display: none; }
 
@@ -527,6 +530,7 @@
     <hr>
     <button class="opt" role="switch" id="pcoFollowOpt"><span>Follow PCO Live<small>Shows where Planning Center LIVE is. Display only: it never starts, stops or queues anything.</small></span><svg class="ck" viewBox="0 0 24 24"><path d="m9 16.2-4.2-4.2-1.4 1.4L9 19 21 7l-1.4-1.4z"/></svg></button>
     <button class="opt" role="switch" id="cuesOpt"><span>Voice cues<small>Says the next section and counts in, one bar before each change. Plays from the Cues track in Live.</small></span><svg class="ck" viewBox="0 0 24 24"><path d="m9 16.2-4.2-4.2-1.4 1.4L9 19 21 7l-1.4-1.4z"/></svg></button>
+    <div class="row2 fades"><label>Pad fade in <input type="number" id="fadeIn" inputmode="decimal" min="0" max="20" step="0.5" aria-label="Pad fade in, seconds"> s</label><label>out <input type="number" id="fadeOut" inputmode="decimal" min="0" max="20" step="0.5" aria-label="Pad fade out, seconds"> s</label></div>
     <div class="opt" id="padRig" role="note"></div>
     <button class="opt" id="editOpt"><span>Edit setlist<small>Order, skip, notes, what happens at the end</small></span></button>
     <!-- demo-slot -->
@@ -716,6 +720,7 @@
     if (el('.song > .row')) return goSong(el('.song').dataset.id);
   });
   document.addEventListener('change', (e) => {
+    if (e.target.id === 'fadeIn' || e.target.id === 'fadeOut') return send({ type: 'setPadFade', [e.target.id === 'fadeIn' ? 'in' : 'out']: Number(e.target.value) });
     const li = e.target.closest('.song');
     if (!li) return;
     const id = li.dataset.id;
@@ -820,6 +825,10 @@
     const hasCues = s.cues && s.cues.track !== null && s.cues.track !== undefined;
     $('cuesOpt').setAttribute('aria-checked', String(!!(s.cues && s.cues.on)));
     $('buildId').textContent = s.build ? `Build ${s.build}` : '';
+    if (s.padFade) {
+      if (document.activeElement !== $('fadeIn')) $('fadeIn').value = s.padFade.in;
+      if (document.activeElement !== $('fadeOut')) $('fadeOut').value = s.padFade.out;
+    }
     $('padRig').innerHTML = `<span>Click &amp; pad in Live<small>${hasArea ? '✓ Click &amp; Pad locator' : '✗ No “Click &amp; Pad” locator: add one after your last song'}<br>${hasClick ? `✓ Click track (${r.meters && r.meters.length ? r.meters.join(' ') : 'no meter clips yet'})` : '– No “Click” track: Live’s metronome is used'}<br>${hasTrack ? `✓ Pads track (${r.keys.length ? r.keys.join(' ') : 'no key clips yet'})` : '✗ No track named “Pads”'}<br>${hasCues ? '✓ Cues track' : '– No “Cues” track: voice cues are off'}</small></span>`;
     $('loopBtn').disabled = isPad(song);
     $('loopBtn').setAttribute('aria-pressed', String(s.loop.on));
