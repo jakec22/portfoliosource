@@ -124,7 +124,7 @@
 
   /* Gear menu */
   .menu { position: fixed; left: var(--gut); bottom: calc(76px + env(safe-area-inset-bottom, 0px)); width: min(340px, calc(100vw - 32px)); max-height: calc(100% - 140px); overflow-y: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 8px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5); z-index: 10; }
-  .menu h3 { margin: 10px 10px 6px; font-size: 13px; font-weight: 600; color: var(--dim); }
+  .menu h2 { margin: 10px 10px 6px; font-size: 13px; font-weight: 600; color: var(--dim); }
   .menu .opt { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; padding: 11px 10px; border-radius: 9px; text-align: left; font-size: 16px; }
   .menu .opt:hover { background: var(--raise); }
   .menu .opt small { display: block; color: var(--dim); font-size: 13px; }
@@ -201,7 +201,7 @@
 
   <div class="scrim" id="scrim" hidden></div>
   <div class="menu" id="menu" hidden role="dialog" aria-label="Settings">
-    <h3>Jump mode</h3>
+    <h2>Jump mode</h2>
     <button class="opt" role="radio" data-jump="dynamic"><span>Dynamic<small>Songs at the end of the song, sections at the end of the section</small></span><svg class="ck" viewBox="0 0 24 24"><path d="m9 16.2-4.2-4.2-1.4 1.4L9 19 21 7l-1.4-1.4z"/></svg></button>
     <button class="opt" role="radio" data-jump="section"><span>End of section<small>Songs and sections at the end of the current section</small></span><svg class="ck" viewBox="0 0 24 24"><path d="m9 16.2-4.2-4.2-1.4 1.4L9 19 21 7l-1.4-1.4z"/></svg></button>
     <button class="opt" role="radio" data-jump="now"><span>Quantized<small>On the next step of Live's global quantization</small></span><svg class="ck" viewBox="0 0 24 24"><path d="m9 16.2-4.2-4.2-1.4 1.4L9 19 21 7l-1.4-1.4z"/></svg></button>
