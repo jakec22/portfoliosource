@@ -6,238 +6,219 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <title>Setlist Controller</title>
 <style>
-  /* Stage console: dark room, big type, one colour per state.
+  /* Two views (Setlist, Performance), one transport bar, settings behind the gear.
      System fonts only, so it works with no internet at the venue. */
   :root {
     color-scheme: dark;
-    --bg: #0c0d10; --panel: #15171b; --raise: #1e2126; --line: #2a2e35; --text: #f3f4f6; --dim: #8d939c;
-    --play: #35d07f; --play-bg: #12301f; --queue: #f5b83d; --queue-bg: #33270f; --loop: #4da3ff; --loop-bg: #10243a; --stop: #ff5d5d; --stop-bg: #3a1618;
-    --r: 14px;
+    --bg: #0b0c0f; --panel: #14161a; --raise: #1d2025; --line: #262a31; --text: #f2f3f5; --dim: #8b919a; --faint: #5d636c;
+    --accent: #35d07f; --accent-bg: #10291b; --queue: #f5b83d; --loop: #4da3ff; --stop: #ff5d5d;
     --gut: max(16px, env(safe-area-inset-left, 0px));
     --gut-r: max(16px, env(safe-area-inset-right, 0px));
   }
   * { box-sizing: border-box; min-width: 0; }
-  html, body { background: var(--bg); }
-  body { margin: 0; color: var(--text); font: 16px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; -webkit-tap-highlight-color: transparent; overflow-x: clip; }
+  html, body { height: 100%; background: var(--bg); }
+  body { margin: 0; color: var(--text); font: 16px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; -webkit-tap-highlight-color: transparent; overflow: hidden; }
   button, select, textarea, input { font: inherit; color: inherit; }
-  button { background: var(--raise); border: 1px solid var(--line); border-radius: 12px; cursor: pointer; touch-action: manipulation; user-select: none; -webkit-user-select: none; }
-  button:active { transform: scale(0.97); }
+  button { background: none; border: 0; cursor: pointer; touch-action: manipulation; user-select: none; -webkit-user-select: none; }
   button:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--loop); outline-offset: 2px; }
   [hidden] { display: none !important; }
+  svg { fill: currentColor; }
 
-  .top { display: flex; align-items: center; gap: 8px 16px; flex-wrap: wrap; padding: max(12px, env(safe-area-inset-top, 0px)) var(--gut-r) 12px var(--gut); border-bottom: 1px solid var(--line); }
-  .conn { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--dim); }
-  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--stop); flex: none; }
-  .dot.on { background: var(--play); }
-  .setpos { font-size: 14px; color: var(--dim); }
-  .meta { margin-left: auto; display: flex; gap: 14px; font-size: 14px; color: var(--dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .meta b { color: var(--text); font-weight: 600; }
+  .app { height: 100%; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
 
-  .grid { display: grid; gap: 16px; padding: 16px var(--gut-r) 24px var(--gut); max-width: 1400px; margin: 0 auto; }
-  .perform { display: flex; flex-direction: column; gap: 12px; }
-  .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 16px; }
+  /* Top bar */
+  .top { display: flex; align-items: center; gap: 12px; padding: max(10px, env(safe-area-inset-top, 0px)) var(--gut-r) 10px var(--gut); border-bottom: 1px solid var(--line); }
+  .views { display: inline-flex; background: var(--panel); border-radius: 10px; padding: 3px; }
+  .views button { padding: 8px 16px; border-radius: 8px; font-size: 15px; font-weight: 600; color: var(--dim); min-height: 38px; }
+  .views button[aria-selected=true] { background: var(--raise); color: var(--text); }
+  .status { margin-left: auto; display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--stop); flex: none; }
+  .dot.on { background: var(--accent); }
 
-  /* Now playing */
-  .nowhead { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
-  .nowtitle { display: flex; align-items: baseline; gap: 12px; }
-  .songnum { font-size: clamp(20px, 3vw, 28px); color: var(--dim); font-weight: 600; font-variant-numeric: tabular-nums; }
-  h1 { margin: 0; font-size: clamp(30px, 5.2vw, 56px); line-height: 1.05; letter-spacing: -0.02em; font-weight: 750; overflow-wrap: anywhere; }
-  .state { display: inline-block; margin-top: 6px; font-size: 13px; font-weight: 600; padding: 3px 8px; border-radius: 6px; background: var(--raise); color: var(--dim); }
-  .state.playing { background: var(--play-bg); color: var(--play); }
-  .clock { text-align: right; font-variant-numeric: tabular-nums; flex: none; }
-  .remain { font-size: clamp(30px, 5vw, 52px); font-weight: 700; line-height: 1.05; letter-spacing: -0.02em; }
-  .pos { color: var(--dim); font-size: 14px; margin-top: 4px; }
-  .secline { display: flex; align-items: center; gap: 10px; margin: 14px 0 10px; font-size: 20px; font-weight: 600; }
-  .secline .left { margin-left: auto; color: var(--dim); font-size: 15px; font-weight: 500; font-variant-numeric: tabular-nums; }
-  .tag { font-size: 12px; font-weight: 700; padding: 3px 8px; border-radius: 6px; }
-  .tag.loop { background: var(--loop); color: #06121f; }
+  main { overflow: hidden; display: grid; }
+  .view { overflow-y: auto; -webkit-overflow-scrolling: touch; }
+  .app[data-view=setlist] .perf, .app[data-view=performance] .setlist { display: none; }
+  .app.both main { grid-template-columns: minmax(320px, 420px) minmax(0, 1fr); }
+  .app.both .perf, .app.both .setlist { display: block; }
+  .app.both .setlist { border-right: 1px solid var(--line); }
+  .app.both .views { display: none; }
 
-  .songline { position: relative; display: flex; height: 56px; border-radius: 10px; overflow: visible; margin-top: 4px; }
-  .songline .seg { position: relative; flex: 1 1 0; min-width: 0; background: var(--raise); border: 0; border-right: 2px solid var(--panel); border-radius: 0; padding: 0 6px 6px; display: flex; align-items: flex-end; font-size: 12px; color: var(--dim); text-align: left; overflow: hidden; white-space: nowrap; }
-  .songline .seg:first-child { border-radius: 10px 0 0 10px; }
-  .songline .seg:last-of-type { border-radius: 0 10px 10px 0; border-right: 0; }
-  .songline .seg span { position: relative; overflow: hidden; text-overflow: ellipsis; }
-  .songline .seg .fill { position: absolute; inset: 0 auto 0 0; width: 0; background: var(--play-bg); }
-  .songline .seg.current { color: var(--text); }
-  .songline .seg.queued { box-shadow: inset 0 0 0 2px var(--queue); color: var(--text); }
-  .songline .seg:active { transform: none; filter: brightness(1.3); }
-  .songline .brace { position: absolute; top: -7px; height: 4px; background: var(--loop); border-radius: 2px; pointer-events: none; }
-  .songline .head { position: absolute; top: -5px; bottom: -5px; width: 3px; margin-left: -1px; background: #fff; border-radius: 2px; pointer-events: none; }
-  .notes { margin-top: 14px; padding: 12px 14px; background: var(--raise); border-radius: 10px; font-size: 17px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+  /* Setlist view */
+  .sethead { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 14px var(--gut-r) 6px var(--gut); color: var(--dim); font-size: 13px; font-variant-numeric: tabular-nums; }
+  .sethead b { color: var(--text); font-size: 15px; }
+  .sethead button { color: var(--accent); font-weight: 650; font-size: 15px; padding: 6px 0; }
+  #songs { list-style: none; margin: 0; padding: 0 0 24px; }
+  .row { position: relative; display: flex; align-items: center; gap: 12px; padding: 0 var(--gut-r) 0 var(--gut); min-height: 60px; border-bottom: 1px solid var(--line); cursor: pointer; overflow: hidden; }
+  .row > * { position: relative; }
+  .row .fill { position: absolute; inset: 0 auto 0 0; width: 0; background: var(--accent-bg); pointer-events: none; }
+  .row .num { width: 1.6em; text-align: right; color: var(--faint); font-variant-numeric: tabular-nums; flex: none; }
+  .row .t { flex: 1; font-size: 18px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row .d { color: var(--dim); font-size: 14px; font-variant-numeric: tabular-nums; flex: none; }
+  .row .chev { width: 36px; height: 36px; margin-right: -8px; display: grid; place-items: center; color: var(--faint); flex: none; }
+  .row .chev svg { width: 16px; height: 16px; transition: transform 0.15s; }
+  .song.open > .row .chev svg { transform: rotate(90deg); }
+  .song.current > .row .t { color: var(--accent); }
+  .song.current > .row .num { color: var(--accent); }
+  .song.skip > .row .t, .song.skip > .row .num { color: var(--faint); text-decoration: line-through; }
+  .secs { list-style: none; margin: 0; padding: 0; }
+  .secs .row { min-height: 46px; padding-left: calc(var(--gut) + 2.2em + 12px); }
+  .secs .row .t { font-size: 16px; font-weight: 500; color: var(--dim); }
+  .secs .row.current .t { color: var(--text); }
+  .secs .row.looping .fill { background: rgba(77, 163, 255, 0.16); }
+  .secs .row .lp { color: var(--loop); font-size: 12px; font-weight: 700; }
+  .queued > .row, .row.queued { box-shadow: inset 3px 0 0 var(--queue); }
+  .queued > .row .t, .row.queued .t { color: var(--queue); animation: blink 1s steps(2, start) infinite; }
+  @keyframes blink { 50% { opacity: 0.35; } }
+  .note { padding: 0 var(--gut-r) 10px calc(var(--gut) + 2.2em + 12px); color: var(--dim); font-size: 14px; white-space: pre-wrap; margin-top: -6px; }
 
-  .notice { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 12px; font-size: 15px; }
-  .notice.queued { background: var(--queue-bg); border: 1px solid #5c4519; }
-  .notice.warn { background: var(--stop-bg); border: 1px solid #5c2326; }
-  .notice button { padding: 8px 14px; flex: none; }
+  /* Edit mode */
+  .ed { display: grid; gap: 8px; padding: 4px var(--gut-r) 14px calc(var(--gut) + 2.2em + 12px); border-bottom: 1px solid var(--line); }
+  .ed .r { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .ed button { background: var(--raise); border-radius: 8px; min-width: 44px; min-height: 40px; }
+  .ed button:disabled { opacity: 0.3; }
+  .ed select, .ed textarea { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; font-size: 16px; padding: 8px; }
+  .ed textarea { width: 100%; min-height: 56px; resize: vertical; }
+  .ed label { display: flex; gap: 6px; align-items: center; font-size: 15px; }
+  .ed input { width: 20px; height: 20px; accent-color: var(--stop); }
+
+  /* Performance view */
+  .perf { padding: 0 var(--gut-r) 0 var(--gut); }
+  .stage { min-height: 100%; display: grid; grid-template-rows: minmax(0, 1fr) auto auto; gap: 18px; padding: clamp(16px, 4vh, 48px) 0 20px; }
+  .now { align-self: center; display: grid; gap: 10px; }
+  .now .pos { color: var(--dim); font-size: clamp(15px, 2vw, 18px); font-weight: 600; font-variant-numeric: tabular-nums; }
+  .now h1 { margin: 0; font-size: clamp(40px, 9vw, 112px); line-height: 1; letter-spacing: -0.03em; font-weight: 750; overflow-wrap: anywhere; }
+  .now .sec { font-size: clamp(24px, 4.4vw, 48px); font-weight: 600; color: var(--accent); line-height: 1.1; }
+  .now .sec.loop { color: var(--loop); }
+  .now .notes { margin-top: 8px; font-size: clamp(17px, 2.2vw, 22px); color: var(--dim); white-space: pre-wrap; max-width: 46ch; }
+  .times { display: flex; justify-content: space-between; align-items: baseline; font-variant-numeric: tabular-nums; color: var(--dim); font-size: 15px; margin-bottom: 8px; }
+  .times .big { color: var(--text); font-size: clamp(28px, 4.6vw, 52px); font-weight: 700; letter-spacing: -0.02em; }
+  .bar { position: relative; display: flex; gap: 3px; height: 64px; }
+  .bar .seg { position: relative; flex: 1 1 0; background: var(--raise); border-radius: 6px; overflow: hidden; display: flex; align-items: flex-end; padding: 0 8px 7px; font-size: 13px; font-weight: 600; color: var(--dim); text-align: left; white-space: nowrap; }
+  .bar .seg span { position: relative; overflow: hidden; text-overflow: ellipsis; }
+  .bar .seg .fill { position: absolute; inset: 0 auto 0 0; width: 0; background: var(--accent-bg); }
+  .bar .seg.played .fill { width: 100%; }
+  .bar .seg.current { color: var(--text); }
+  .bar .seg.current .fill { background: #1a4a30; }
+  .bar .seg.looping .fill { background: rgba(77, 163, 255, 0.28); }
+  .bar .seg.queued { box-shadow: inset 0 0 0 2px var(--queue); }
+  .bar .seg.queued span { color: var(--queue); animation: blink 1s steps(2, start) infinite; }
+  .secbar { height: 6px; margin-top: 8px; background: var(--raise); border-radius: 3px; overflow: hidden; }
+  .secbar div { height: 100%; width: 0; background: var(--accent); }
+  .secbar.loop div { background: var(--loop); }
+  .next { display: flex; align-items: baseline; gap: 12px; padding-top: 14px; border-top: 1px solid var(--line); font-size: clamp(18px, 2.4vw, 24px); }
+  .next .l { color: var(--dim); font-size: 15px; }
+  .next b { font-weight: 650; }
+  .next .h { margin-left: auto; color: var(--dim); font-size: 14px; }
+  .empty { color: var(--dim); padding: 24px var(--gut-r) 24px var(--gut); max-width: 60ch; }
 
   /* Transport */
-  .transport { display: grid; grid-template-columns: 1fr 1.6fr 1.3fr; gap: 10px; }
-  .tbtn { min-height: 76px; display: flex; align-items: center; justify-content: center; gap: 10px; font-size: 18px; font-weight: 650; padding: 8px; }
-  .tbtn svg { width: 26px; height: 26px; flex: none; fill: currentColor; }
-  .tbtn.play { background: var(--play-bg); border-color: #23573a; color: var(--play); }
-  .tbtn.play.is-stop { background: var(--stop-bg); border-color: #5c2326; color: var(--stop); }
-  .tbtn.next { color: var(--text); }
+  .transport { display: flex; align-items: center; gap: 6px; padding: 8px var(--gut-r) max(8px, env(safe-area-inset-bottom, 0px)) var(--gut); border-top: 1px solid var(--line); background: var(--panel); }
+  .tb { width: 56px; height: 52px; border-radius: 12px; display: grid; place-items: center; color: var(--text); flex: none; }
+  .tb:active { background: var(--raise); }
+  .tb svg { width: 26px; height: 26px; }
+  .tb.play { width: 72px; background: var(--accent); color: #04140b; }
+  .tb.play.on { background: var(--stop); color: #200405; }
+  .tb.on:not(.play) { color: var(--loop); background: rgba(77, 163, 255, 0.14); }
+  .tb.gear { color: var(--dim); }
+  .mid { flex: 1; display: flex; justify-content: center; gap: 6px; }
+  .chip { display: flex; align-items: center; gap: 8px; max-width: 34vw; padding: 8px 10px 8px 12px; border-radius: 10px; background: rgba(245, 184, 61, 0.14); color: var(--queue); font-size: 14px; font-weight: 600; }
+  .chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .chip svg { width: 14px; height: 14px; flex: none; }
+  .clock { width: 72px; text-align: right; color: var(--dim); font-size: 14px; font-variant-numeric: tabular-nums; flex: none; }
+  .warn { padding: 8px var(--gut-r) 8px var(--gut); background: #3a1618; color: #ffb3b3; font-size: 14px; }
 
-  .upnext { display: flex; align-items: center; gap: 14px; padding: 12px 16px; }
-  .upnext .lbl { color: var(--dim); font-size: 14px; flex: none; }
-  .upnext .t { font-size: 20px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .upnext .how { margin-left: auto; font-size: 13px; color: var(--dim); white-space: nowrap; }
-  .upnext .how.segue { color: var(--play); }
+  /* Gear menu */
+  .menu { position: fixed; left: var(--gut); bottom: calc(76px + env(safe-area-inset-bottom, 0px)); width: min(340px, calc(100vw - 32px)); max-height: calc(100% - 140px); overflow-y: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 8px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5); z-index: 10; }
+  .menu h3 { margin: 10px 10px 6px; font-size: 13px; font-weight: 600; color: var(--dim); }
+  .menu .opt { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; padding: 11px 10px; border-radius: 9px; text-align: left; font-size: 16px; }
+  .menu .opt:hover { background: var(--raise); }
+  .menu .opt small { display: block; color: var(--dim); font-size: 13px; }
+  .menu .opt .ck { width: 20px; height: 20px; color: var(--accent); visibility: hidden; flex: none; }
+  .menu .opt[aria-checked=true] .ck { visibility: visible; }
+  .menu hr { border: 0; border-top: 1px solid var(--line); margin: 6px 4px; }
+  .scrim { position: fixed; inset: 0; z-index: 9; }
 
-  /* Section pads */
-  .padhead { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 12px; flex-wrap: wrap; }
-  .padhead h2 { margin: 0; font-size: 16px; font-weight: 650; }
-  .modes { display: inline-flex; background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 3px; }
-  .modes button { border: 0; background: transparent; padding: 8px 16px; border-radius: 9px; font-size: 15px; font-weight: 600; color: var(--dim); min-height: 40px; }
-  .modes button[aria-checked=true][data-mode=queue] { background: var(--queue); color: #231803; }
-  .modes button[aria-checked=true][data-mode=jump] { background: var(--text); color: var(--bg); }
-  .modes button[aria-checked=true][data-mode=loop] { background: var(--loop); color: #06121f; }
-  .padgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
-  .pad { position: relative; min-height: 92px; padding: 12px; text-align: left; display: flex; flex-direction: column; justify-content: space-between; overflow: hidden; }
-  .pad .fill { position: absolute; inset: auto 0 0 0; height: 4px; width: 0; background: var(--play); }
-  .pad .k { font-size: 12px; color: var(--dim); font-variant-numeric: tabular-nums; }
-  .pad .n { font-size: 19px; font-weight: 650; line-height: 1.15; overflow-wrap: anywhere; }
-  .pad .len { font-size: 13px; color: var(--dim); }
-  .pad.current { background: var(--play-bg); border-color: #23573a; }
-  .pad.queued { border-color: var(--queue); box-shadow: inset 0 0 0 1px var(--queue); }
-  .pad.looping { background: var(--loop-bg); border-color: var(--loop); }
-  .pad.looping .fill { background: var(--loop); }
-  .empty { color: var(--dim); padding: 8px 2px; font-size: 15px; }
-  .log { color: var(--dim); font-size: 13px; min-height: 1.4em; }
-  .keys { color: var(--dim); font-size: 13px; }
-  .keys kbd { font: inherit; font-size: 12px; padding: 1px 6px; border: 1px solid var(--line); border-radius: 5px; background: var(--raise); color: var(--text); }
-
-  /* Setlist */
-  .setlist { padding: 0; display: flex; flex-direction: column; }
-  .sethead { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px; border-bottom: 1px solid var(--line); }
-  .sethead h2 { margin: 0; font-size: 20px; }
-  .sethead .sub { color: var(--dim); font-size: 13px; font-variant-numeric: tabular-nums; }
-  .sethead button { padding: 8px 14px; font-weight: 600; }
-  .sethead button.on { background: var(--text); color: var(--bg); }
-  #songs { list-style: none; margin: 0; padding: 6px; overflow-y: auto; }
-  .song { display: grid; grid-template-columns: 2.2em minmax(0, 1fr) auto; gap: 4px 10px; align-items: center; padding: 10px; border-radius: 10px; border: 1px solid transparent; cursor: pointer; }
-  .song + .song { margin-top: 2px; }
-  .song:hover { background: var(--raise); }
-  .song .num { color: var(--dim); font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; }
-  .song .t { font-weight: 650; font-size: 17px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .song .sub { color: var(--dim); font-size: 13px; font-variant-numeric: tabular-nums; }
-  .song .sub .segue { color: var(--play); }
-  .song .badge { font-size: 12px; font-weight: 700; padding: 3px 8px; border-radius: 6px; white-space: nowrap; }
-  .song.current { background: var(--play-bg); border-color: #23573a; }
-  .song.current .badge { background: var(--play); color: #04140b; }
-  .song.next .badge { background: var(--raise); color: var(--text); border: 1px solid var(--line); }
-  .song.queued { border-color: var(--queue); }
-  .song.skip .t, .song.skip .num { text-decoration: line-through; color: var(--dim); }
-  .song.editing { cursor: default; grid-template-columns: 2.2em minmax(0, 1fr); background: var(--raise); }
-  .song.editing + .song.editing { margin-top: 6px; }
-  .song .ed { grid-column: 2; display: grid; gap: 8px; margin-top: 6px; }
-  .song .edrow { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-  .song .edrow button { padding: 6px 12px; min-height: 40px; min-width: 44px; }
-  .song select { font-size: 16px; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 8px; }
-  .song label.chk { display: flex; align-items: center; gap: 6px; font-size: 15px; }
-  .song label.chk input { width: 20px; height: 20px; accent-color: var(--stop); }
-  .song textarea { width: 100%; min-height: 64px; resize: vertical; font-size: 16px; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; }
-
-  .tabs { display: none; }
-
-  @media (min-width: 980px) {
-    .grid { grid-template-columns: minmax(0, 1fr) minmax(300px, 380px); align-items: start; }
-    .setlist { position: sticky; top: 16px; max-height: calc(100vh - 32px); }
-  }
-  @media (max-width: 979px) {
-    .tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; position: fixed; left: 0; right: 0; bottom: 0; padding: 8px var(--gut-r) max(8px, env(safe-area-inset-bottom, 0px)) var(--gut); background: rgba(12, 13, 16, 0.94); border-top: 1px solid var(--line); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); z-index: 5; }
-    .tabs button { min-height: 48px; font-weight: 650; color: var(--dim); }
-    .tabs button[aria-selected=true] { background: var(--text); color: var(--bg); }
-    .grid { padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px)); }
-    .app[data-view=perform] .setlist, .app[data-view=setlist] .perform { display: none; }
-    .keys { display: none; }
-  }
   @media (max-width: 560px) {
-    .nowhead { flex-direction: column; gap: 6px; }
-    .clock { text-align: left; display: flex; align-items: baseline; gap: 12px; }
-    .transport { grid-template-columns: 1fr 1.4fr 1.4fr; }
-    .tbtn { min-height: 68px; font-size: 16px; flex-direction: column; gap: 4px; }
-    .padgrid { grid-template-columns: 1fr 1fr; }
-    .upnext { flex-wrap: wrap; gap: 4px 12px; }
-    .upnext .how { margin-left: 0; width: 100%; }
+    .tb { width: 48px; }
+    .tb.play { width: 64px; }
+    .clock { display: none; }
+    .chip { max-width: 30vw; }
+    .bar { height: 54px; }
   }
+  @media (prefers-reduced-motion: reduce) { .queued > .row .t, .row.queued .t, .bar .seg.queued span { animation: none; } }
 </style>
 </head>
 <body>
-<div class="app" id="app" data-view="perform">
+<div class="app" id="app" data-view="performance">
   <header class="top">
-    <div class="conn"><span class="dot" id="dot"></span><span id="conn">Connecting…</span></div>
-    <div class="setpos" id="setpos"></div>
-    <div class="meta"><span><b id="tempo">—</b> BPM</span><span><b id="sig">—</b></span><span>Quantize <b id="quant">—</b></span></div>
+    <div class="views" role="tablist">
+      <button role="tab" data-view="setlist" aria-selected="false">Setlist</button>
+      <button role="tab" data-view="performance" aria-selected="true">Performance</button>
+    </div>
+    <div class="status"><span id="tempo"></span><span class="dot" id="dot" title="Connection to Live"></span></div>
   </header>
 
-  <main class="grid">
-    <section class="perform" aria-label="Perform">
-      <div class="card now">
-        <div class="nowhead">
-          <div>
-            <div class="nowtitle"><span class="songnum" id="songNum"></span><h1 id="songTitle">No songs yet</h1></div>
-            <span class="state" id="stateTag">Stopped</span>
-          </div>
-          <div class="clock"><div class="remain" id="remain">0:00</div><div class="pos" id="pos">Bar 1.1</div></div>
-        </div>
-        <div class="secline"><span id="secLabel">—</span><span class="tag loop" id="loopTag" hidden>Looping</span><span class="left" id="secLeft"></span></div>
-        <div class="songline" id="songline" aria-label="Song sections"></div>
-        <div class="notes" id="notes" hidden></div>
-      </div>
-
-      <div id="queueBox"></div>
-      <div id="warnBox"></div>
-
-      <div class="transport">
-        <button class="tbtn" data-cmd="restartSong" title="Restart song, or previous song when at the start (←)">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5h2v14H6zM20 5v14L9.5 12z"/></svg><span>Restart</span>
-        </button>
-        <button class="tbtn play" id="playBtn" data-cmd="continue" title="Play / stop (Space)">
-          <svg viewBox="0 0 24 24" aria-hidden="true" id="playIcon"><path d="M7 4.5v15L20 12z"/></svg><span id="playLabel">Play</span>
-        </button>
-        <button class="tbtn next" data-cmd="nextSong" title="Next song (→)">
-          <span>Next song</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5v14L14.5 12zM16 5h2v14h-2z"/></svg>
-        </button>
-      </div>
-
-      <div class="card upnext" id="upNext"></div>
-
-      <div class="card">
-        <div class="padhead">
-          <h2 id="padTitle">Sections</h2>
-          <div class="modes" role="radiogroup" aria-label="What tapping a section does">
-            <button role="radio" data-mode="queue" aria-checked="true" title="Go there when the current section ends">Queue</button>
-            <button role="radio" data-mode="jump" aria-checked="false" title="Go there on the next quantize step">Jump</button>
-            <button role="radio" data-mode="loop" aria-checked="false" title="Repeat the section until released">Loop</button>
-          </div>
-        </div>
-        <div class="padgrid" id="pads"></div>
-      </div>
-
-      <div class="log" id="log"></div>
-      <div class="keys">Keys: <kbd>Space</kbd> play/stop · <kbd>→</kbd> next song · <kbd>←</kbd> restart · <kbd>1</kbd>–<kbd>9</kbd> sections · <kbd>Q</kbd> <kbd>J</kbd> <kbd>L</kbd> mode · <kbd>Esc</kbd> cancel queue</div>
-      <!-- demo-slot -->
+  <main>
+    <section class="view setlist" aria-label="Setlist">
+      <div class="sethead"><span id="setSummary"></span><button id="doneBtn" hidden>Done</button></div>
+      <ol id="songs"></ol>
     </section>
 
-    <aside class="card setlist" aria-label="Setlist">
-      <div class="sethead">
-        <div><h2>Setlist</h2><div class="sub" id="setSummary"></div></div>
-        <button id="editBtn" aria-pressed="false">Edit</button>
+    <section class="view perf" aria-label="Performance">
+      <div class="stage">
+        <div class="now">
+          <div class="pos" id="songPos"></div>
+          <h1 id="songTitle">—</h1>
+          <div class="sec" id="secName"></div>
+          <div class="notes" id="notes" hidden></div>
+        </div>
+        <div>
+          <div class="times"><span id="elapsed">0:00</span><span class="big" id="remain">0:00</span></div>
+          <div class="bar" id="bar"></div>
+          <div class="secbar" id="secbar"><div></div></div>
+        </div>
+        <div class="next" id="next"></div>
       </div>
-      <ol id="songs"></ol>
-    </aside>
+    </section>
   </main>
 
-  <nav class="tabs" role="tablist">
-    <button role="tab" data-view="perform" aria-selected="true">Perform</button>
-    <button role="tab" data-view="setlist" aria-selected="false">Setlist</button>
-  </nav>
+  <div>
+    <div class="warn" id="warn" hidden></div>
+    <footer class="transport">
+      <button class="tb gear" id="gearBtn" aria-label="Settings" aria-expanded="false"><svg viewBox="0 0 24 24"><path d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Zm8.6 4.9-1.9 1.1.2 2.2-2 1.2-1.9-1.1-1.9 1.4L11 20.6l-1.1-2.2-2.2-.3-.8-2.2-2-.9.1-2.3L3.4 11l1.5-1.7-.3-2.2 2.1-.9.9-2.1 2.2.3L11.5 3l1.6 1.6 2.2-.3.8 2.1 2 1.1-.3 2.2 1.6 1.6-.8 2.1Z"/></svg></button>
+      <div class="mid">
+        <button class="tb" data-cmd="restartSong" aria-label="Restart song or previous song"><svg viewBox="0 0 24 24"><path d="M6 5h2v14H6zM20 5v14L9.5 12z"/></svg></button>
+        <button class="tb play" id="playBtn" aria-label="Play"><svg viewBox="0 0 24 24" id="playIcon"><path d="M7 4.5v15L20 12z"/></svg></button>
+        <button class="tb" id="nextBtn" aria-label="Next song"><svg viewBox="0 0 24 24"><path d="M4 5v14L14.5 12zM16 5h2v14h-2z"/></svg></button>
+        <button class="tb" id="loopBtn" aria-label="Loop current section" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M7 7h10v3l4-4-4-4v3H5v6h2zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2z"/></svg></button>
+      </div>
+      <button class="chip" id="chip" data-cmd="cancelQueue" hidden aria-label="Cancel queued jump"><span id="chipText"></span><svg viewBox="0 0 24 24"><path d="M6.4 5 5 6.4 10.6 12 5 17.6 6.4 19l5.6-5.6 5.6 5.6 1.4-1.4-5.6-5.6L19 6.4 17.6 5 12 10.6z"/></svg></button>
+      <div class="clock" id="clock">1.1</div>
+    </footer>
+  </div>
+
+  <div class="scrim" id="scrim" hidden></div>
+  <div class="menu" id="menu" hidden role="dialog" aria-label="Settings">
+    <h3>Jump mode</h3>
+    <button class="opt" role="radio" data-jump="dynamic"><span>Dynamic<small>Songs at the end of the song, sections at the end of the section</small></span><svg class="ck" viewBox="0 0 24 24"><path d="m9 16.2-4.2-4.2-1.4 1.4L9 19 21 7l-1.4-1.4z"/></svg></button>
+    <button class="opt" role="radio" data-jump="section"><span>End of section<small>Songs and sections at the end of the current section</small></span><svg class="ck" viewBox="0 0 24 24"><path d="m9 16.2-4.2-4.2-1.4 1.4L9 19 21 7l-1.4-1.4z"/></svg></button>
+    <button class="opt" role="radio" data-jump="now"><span>Quantized<small>On the next step of Live's global quantization</small></span><svg class="ck" viewBox="0 0 24 24"><path d="m9 16.2-4.2-4.2-1.4 1.4L9 19 21 7l-1.4-1.4z"/></svg></button>
+    <hr>
+    <button class="opt" role="switch" data-opt="expand"><span>Auto-expand current song</span><svg class="ck" viewBox="0 0 24 24"><path d="m9 16.2-4.2-4.2-1.4 1.4L9 19 21 7l-1.4-1.4z"/></svg></button>
+    <button class="opt" role="switch" data-opt="both"><span>Show both views<small>Setlist beside Performance on wide screens</small></span><svg class="ck" viewBox="0 0 24 24"><path d="m9 16.2-4.2-4.2-1.4 1.4L9 19 21 7l-1.4-1.4z"/></svg></button>
+    <button class="opt" role="switch" data-opt="lock"><span>Lock<small>Tapping songs and sections does nothing</small></span><svg class="ck" viewBox="0 0 24 24"><path d="m9 16.2-4.2-4.2-1.4 1.4L9 19 21 7l-1.4-1.4z"/></svg></button>
+    <hr>
+    <button class="opt" id="editOpt"><span>Edit setlist<small>Order, skip, notes, what happens at the end</small></span></button>
+    <!-- demo-slot -->
+  </div>
 </div>
 <script>
   const $ = (id) => document.getElementById(id);
   const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const store = { get(k, d) { try { return localStorage.getItem(k) || d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+  const store = {
+    get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch { return d; } },
+    set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
+  };
 
   // How the page reaches the bridge. The demo build swaps this for an in-browser bridge.
   const transport = window.SETLIST_TRANSPORT || {
@@ -249,251 +230,221 @@
     },
   };
 
-  let st = null;
-  let mode = store.get('mode', 'queue');
-  let editing = false;
+  const prefs = Object.assign({ view: 'performance', jump: 'dynamic', expand: true, both: false, lock: false }, store.get('prefs', {}));
+  const opened = new Set(); // songs expanded by hand
+  let st = null, editing = false, listKey = '', barKey = '';
 
-  function send(cmd) {
-    return transport.send(cmd)
-      .then((r) => { if (!r.ok) $('log').textContent = r.error; })
-      .catch(() => { $('log').textContent = 'Bridge unreachable'; });
-  }
+  const send = (cmd) => transport.send(cmd).then((r) => { if (r && !r.ok) console.warn(r.error); }).catch(() => {});
 
   // ---- formatting ----
-  const beatsToSec = (b) => (st ? (b * 60) / st.tempo : 0);
-  const clock = (sec) => { sec = Math.max(0, Math.round(sec)); return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`; };
-  const barLen = (s) => (s.sigNum * 4) / s.sigDen;
+  const sec2 = (b) => (st ? (b * 60) / st.tempo : 0);
+  const clock = (s) => { s = Math.max(0, Math.round(s)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
   function barBeat(t, s) {
-    const beatLen = 4 / s.sigDen, bl = barLen(s);
-    const bar = Math.floor(t / bl + 1e-9);
-    return `${bar + 1}.${Math.floor((t - bar * bl) / beatLen + 1e-9) + 1}`;
+    const beat = 4 / s.sigDen, bar = s.sigNum * beat, n = Math.floor(t / bar + 1e-9);
+    return `${n + 1}.${Math.floor((t - n * bar) / beat + 1e-9) + 1}`;
   }
-  const bars = (beats, s) => { const n = Math.round(beats / barLen(s)); return `${n} bar${n === 1 ? '' : 's'}`; };
-
-  // ---- actions ----
-  function sectionAction(i) {
-    if (!st || !st.sections[i]) return;
-    if (mode === 'loop') send(isLooping(st, st.sections[i]) ? { type: 'unloop' } : { type: 'loop', index: i });
-    else send({ type: mode, index: i });
-  }
-  function setMode(m) {
-    mode = m;
-    store.set('mode', m);
-    document.querySelectorAll('.modes button').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.mode === m)));
-  }
-  function setView(v) {
-    $('app').dataset.view = v;
-    document.querySelectorAll('.tabs button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.view === v)));
-    store.set('view', v);
-  }
-  const isLooping = (s, sec) => s.loop.on && Math.abs(s.loop.start - sec.start) < 1e-3 && Math.abs(s.loop.start + s.loop.length - sec.end) < 1e-3;
+  const loopEnd = (s) => s.loop.start + s.loop.length;
+  const isLooping = (s, x) => s.loop.on && Math.abs(s.loop.start - x.start) < 1e-3 && Math.abs(loopEnd(s) - x.end) < 1e-3;
   const shownSong = (s) => s.songs[s.currentSong >= 0 ? s.currentSong : s.nextSong];
+
+  // ---- actions (follow the jump mode) ----
+  function goSong(id) {
+    const q = st.queued && st.sections[st.queued.index];
+    if (q && q.songId === id && st.songs.find((x) => x.id === id).sections[0] === st.queued.index) return send({ type: 'cancelQueue' });
+    send({ type: 'playSong', id, at: { dynamic: 'song', section: 'section', now: 'now' }[prefs.jump] });
+  }
+  function goSection(i) {
+    if (st.queued && st.queued.index === i) return send({ type: 'cancelQueue' });
+    send({ type: !st.playing || prefs.jump === 'now' ? 'jump' : 'queue', index: i });
+  }
+  function toggleLoop() {
+    const cur = st.sections[st.current];
+    if (st.loop.on) send({ type: 'unloop' });
+    else if (cur && st.currentSong >= 0) send({ type: 'loop', index: st.current });
+  }
+  function savePrefs() { store.set('prefs', prefs); applyPrefs(); }
+  function applyPrefs() {
+    $('app').dataset.view = prefs.view;
+    $('app').classList.toggle('both', prefs.both && innerWidth >= 900);
+    document.querySelectorAll('.views button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.view === prefs.view)));
+    document.querySelectorAll('[data-jump]').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.jump === prefs.jump)));
+    document.querySelectorAll('[data-opt]').forEach((b) => b.setAttribute('aria-checked', String(!!prefs[b.dataset.opt])));
+  }
+  function setMenu(open) {
+    $('menu').hidden = $('scrim').hidden = !open;
+    $('gearBtn').setAttribute('aria-expanded', String(open));
+  }
+  function setEditing(on) {
+    editing = on;
+    $('doneBtn').hidden = !on;
+    listKey = '';
+    if (on) { prefs.view = 'setlist'; savePrefs(); }
+    if (st) render(st);
+  }
 
   document.addEventListener('click', (e) => {
     const t = e.target;
-    const cmdBtn = t.closest('[data-cmd]');
-    if (cmdBtn) { send({ type: cmdBtn.dataset.cmd }); return; }
-    const sec = t.closest('[data-sec]');
-    if (sec) { sectionAction(Number(sec.dataset.sec)); return; }
-    const m = t.closest('.modes button');
-    if (m) { setMode(m.dataset.mode); return; }
-    const tab = t.closest('.tabs button');
-    if (tab) { setView(tab.dataset.view); return; }
-    const ed = t.closest('[data-ed]');
-    if (ed) {
-      const id = ed.closest('.song').dataset.id;
-      const i = st.songs.findIndex((x) => x.id === id);
-      if (ed.dataset.ed === 'up') send({ type: 'moveSong', id, to: i - 1 });
-      if (ed.dataset.ed === 'down') send({ type: 'moveSong', id, to: i + 1 });
-      return;
+    const el = (sel) => t.closest(sel);
+    if (el('#gearBtn')) return setMenu($('menu').hidden);
+    if (el('#scrim')) return setMenu(false);
+    if (el('[data-jump]')) { prefs.jump = el('[data-jump]').dataset.jump; return savePrefs(); }
+    if (el('[data-opt]')) { const k = el('[data-opt]').dataset.opt; prefs[k] = !prefs[k]; listKey = ''; savePrefs(); return st && render(st); }
+    if (el('#editOpt')) { setMenu(false); return setEditing(true); }
+    if (el('#doneBtn')) return setEditing(false);
+    if (el('.views button')) { prefs.view = el('.views button').dataset.view; return savePrefs(); }
+    if (!st) return;
+    if (el('[data-cmd]')) return send({ type: el('[data-cmd]').dataset.cmd });
+    if (el('#playBtn')) return send({ type: st.playing ? 'stop' : 'continue' });
+    if (el('#nextBtn')) return send({ type: 'nextSong', at: { dynamic: 'song', section: 'section', now: 'now' }[prefs.jump] });
+    if (el('#loopBtn')) return toggleLoop();
+    if (el('[data-ed]')) {
+      const id = el('.song').dataset.id, i = st.songs.findIndex((x) => x.id === id);
+      return send({ type: 'moveSong', id, to: i + (el('[data-ed]').dataset.ed === 'up' ? -1 : 1) });
     }
-    const song = t.closest('.song');
-    if (song && !editing) send({ type: 'playSong', id: song.dataset.id });
+    if (el('.chev')) {
+      const id = el('.song').dataset.id;
+      opened.has(id) ? opened.delete(id) : opened.add(id);
+      listKey = '';
+      return render(st);
+    }
+    if (editing || prefs.lock) return;
+    if (el('[data-sec]')) return goSection(Number(el('[data-sec]').dataset.sec));
+    if (el('.song > .row')) return goSong(el('.song').dataset.id);
   });
   document.addEventListener('change', (e) => {
-    const row = e.target.closest('.song');
-    if (!row) return;
-    const id = row.dataset.id;
+    const li = e.target.closest('.song');
+    if (!li) return;
+    const id = li.dataset.id;
     if (e.target.matches('select')) send({ type: 'updateSong', id, after: e.target.value });
-    if (e.target.matches('input[type=checkbox]')) send({ type: 'updateSong', id, skip: e.target.checked });
+    if (e.target.matches('input')) send({ type: 'updateSong', id, skip: e.target.checked });
     if (e.target.matches('textarea')) send({ type: 'updateSong', id, notes: e.target.value });
   });
-  $('editBtn').addEventListener('click', () => {
-    editing = !editing;
-    $('editBtn').classList.toggle('on', editing);
-    $('editBtn').setAttribute('aria-pressed', String(editing));
-    $('editBtn').textContent = editing ? 'Done' : 'Edit';
-    songsKey = '';
-    if (st) render(st);
-  });
-
-  // Laptop keys; many Bluetooth page-turner pedals send arrows or Page Up/Down.
+  // Laptop keys; most Bluetooth page-turner pedals send arrows or Page Up/Down.
   document.addEventListener('keydown', (e) => {
-    if (e.target.closest('input, textarea, select') || e.metaKey || e.ctrlKey || e.altKey || !st) return;
+    if (!st || e.target.closest('input, textarea, select') || e.metaKey || e.ctrlKey || e.altKey) return;
     const k = e.key;
     if (k === ' ') send({ type: st.playing ? 'stop' : 'continue' });
-    else if (k === 'ArrowRight' || k === 'PageDown') send({ type: 'nextSong' });
+    else if (k === 'ArrowRight' || k === 'PageDown') $('nextBtn').click();
     else if (k === 'ArrowLeft' || k === 'PageUp') send({ type: 'restartSong' });
-    else if (k === 'Escape') send({ type: 'cancelQueue' });
-    else if (/^[1-9]$/.test(k)) { const song = shownSong(st); const i = song && song.sections[Number(k) - 1]; if (i !== undefined) sectionAction(i); }
-    else if (k === 'q' || k === 'j' || k === 'l') setMode({ q: 'queue', j: 'jump', l: 'loop' }[k]);
+    else if (k === 'Escape') { setMenu(false); send({ type: 'cancelQueue' }); }
+    else if (k === 'l') toggleLoop();
+    else if (/^[1-9]$/.test(k)) { const song = shownSong(st), i = song && song.sections[Number(k) - 1]; if (i !== undefined && !prefs.lock) goSection(i); }
     else return;
     e.preventDefault();
   });
+  addEventListener('resize', applyPrefs);
 
   // ---- render ----
-  let padsKey = '', songsKey = '';
-
   function render(s) {
     st = s;
     const song = shownSong(s);
     const inSong = s.currentSong >= 0;
     const cur = s.sections[s.current];
-    const loopEnd = s.loop.start + s.loop.length;
-    const inLoop = s.loop.on && s.time >= s.loop.start && s.time < loopEnd;
-
-    // header
-    $('dot').classList.toggle('on', s.connected);
-    $('conn').textContent = s.connected ? 'Connected to Live' : 'No reply from Live';
-    const playable = s.songs.filter((x) => !x.skip);
-    const pos = song ? playable.indexOf(song) : -1;
-    $('setpos').textContent = song && pos >= 0 ? `Song ${pos + 1} of ${playable.length}` : '';
-    $('tempo').textContent = s.tempo.toFixed(1);
-    $('sig').textContent = `${s.sigNum}/${s.sigDen}`;
-    $('quant').textContent = s.quantName;
-
-    // now playing
-    $('songNum').textContent = song && pos >= 0 ? pos + 1 : '';
-    $('songTitle').textContent = song ? song.title : s.sections.length ? 'Between songs' : 'No songs yet';
-    $('stateTag').textContent = s.playing ? 'Playing' : inSong && s.time - song.start < 0.5 ? 'Ready' : 'Stopped';
-    $('stateTag').classList.toggle('playing', s.playing);
-    $('remain').textContent = song ? `−${clock(beatsToSec(song.end - Math.max(s.time, song.start)))}` : '0:00';
-    $('pos').textContent = `Bar ${barBeat(s.time, s)}`;
-    $('secLabel').textContent = inSong && cur ? cur.label : song ? 'Not started' : '—';
-    $('loopTag').hidden = !inLoop;
-    $('secLeft').textContent = inSong && cur ? `${clock(beatsToSec((inLoop ? loopEnd : cur.end) - s.time))} left in ${inLoop ? 'loop' : 'section'}` : '';
-    $('notes').hidden = !(song && song.notes);
-    if (song && song.notes) $('notes').textContent = song.notes;
-
-    // queued / warnings
+    const inLoop = s.loop.on && s.time >= s.loop.start && s.time < loopEnd(s);
     const q = s.queued && s.sections[s.queued.index];
-    if (q) {
-      const qSong = s.songs.find((x) => x.id === q.songId);
-      const name = qSong && (!song || qSong.id !== song.id) ? `${qSong.title} · ${q.label}` : q.label;
-      $('queueBox').innerHTML = `<div class="notice queued"><span>Next: <b>${esc(name)}</b> when ${inLoop ? 'the loop' : 'this section'} ends</span><button data-cmd="cancelQueue">Cancel</button></div>`;
-    } else $('queueBox').innerHTML = '';
-    $('warnBox').innerHTML = s.warning ? `<div class="notice warn">${esc(s.warning)}</div>` : '';
 
-    // transport
-    $('playBtn').dataset.cmd = s.playing ? 'stop' : 'continue';
-    $('playBtn').classList.toggle('is-stop', s.playing);
-    $('playLabel').textContent = s.playing ? 'Stop' : 'Play';
+    $('dot').classList.toggle('on', s.connected);
+    $('dot').title = s.connected ? 'Connected to Live' : 'No reply from Live';
+    $('tempo').textContent = `${Math.round(s.tempo * 10) / 10} BPM · ${s.sigNum}/${s.sigDen}`;
+    $('clock').textContent = barBeat(s.time, s);
+    $('playBtn').classList.toggle('on', s.playing);
+    $('playBtn').setAttribute('aria-label', s.playing ? 'Stop' : 'Play');
     $('playIcon').innerHTML = s.playing ? '<path d="M6 6h12v12H6z"/>' : '<path d="M7 4.5v15L20 12z"/>';
-
-    // up next
-    const nx = inSong ? s.songs[s.nextSong] : null;
-    $('upNext').hidden = !inSong;
-    if (inSong) {
-      const segue = song.after === 'next' && nx;
-      $('upNext').innerHTML = nx
-        ? `<span class="lbl">Up next</span><span class="t">${esc(nx.title)}</span><span class="how${segue ? ' segue' : ''}">${segue ? 'Plays straight into it' : 'Stops after this song'}</span>`
-        : '<span class="lbl">Up next</span><span class="t">End of set</span>';
+    $('loopBtn').classList.toggle('on', s.loop.on);
+    $('loopBtn').setAttribute('aria-pressed', String(s.loop.on));
+    $('chip').hidden = !q;
+    if (q) {
+      const qs = s.songs.find((x) => x.id === q.songId);
+      $('chipText').textContent = qs && (!song || qs.id !== song.id) ? qs.title : q.label;
     }
+    $('warn').hidden = !s.warning;
+    $('warn').textContent = s.warning || '';
 
-    renderSongline(s, song, inLoop, loopEnd);
-    renderPads(s, song);
-    renderSetlist(s);
-    if (s.lastAction) $('log').textContent = s.lastAction.text;
+    renderPerformance(s, song, inSong, cur, inLoop);
+    renderSetlist(s, song, inSong);
   }
 
-  function renderSongline(s, song, inLoop, loopEnd) {
-    const el = $('songline');
-    const key = song ? song.id + JSON.stringify(song.sections) : '';
-    if (el.dataset.key !== key) {
-      el.dataset.key = key;
-      el.innerHTML = song
-        ? song.sections.map((i) => { const x = s.sections[i]; return `<button class="seg" data-sec="${i}" style="flex-grow:${x.end - x.start}" title="${esc(x.label)}"><div class="fill"></div><span>${esc(x.label)}</span></button>`; }).join('') + '<div class="brace"></div><div class="head"></div>'
-        : '';
-    }
-    if (!song) return;
-    const span = song.end - song.start;
-    const pct = (b) => `${Math.max(0, Math.min(100, ((b - song.start) / span) * 100))}%`;
-    el.querySelectorAll('.seg').forEach((seg) => {
-      const i = Number(seg.dataset.sec), x = s.sections[i];
-      seg.classList.toggle('current', i === s.current);
-      seg.classList.toggle('queued', !!s.queued && s.queued.index === i);
-      seg.firstChild.style.width = i === s.current ? `${((s.time - x.start) / (x.end - x.start)) * 100}%` : i < s.current && s.currentSong >= 0 ? '100%' : '0';
-    });
-    const brace = el.querySelector('.brace');
-    brace.hidden = !(s.loop.on && s.loop.start < song.end && loopEnd > song.start);
-    brace.style.left = pct(s.loop.start);
-    brace.style.width = `calc(${pct(loopEnd)} - ${pct(s.loop.start)})`;
-    const head = el.querySelector('.head');
-    head.hidden = s.currentSong < 0;
-    head.style.left = pct(s.time);
-  }
-
-  function renderPads(s, song) {
-    $('padTitle').textContent = song ? `Sections · ${song.title}` : 'Sections';
-    const key = song ? song.id + JSON.stringify(song.sections.map((i) => s.sections[i].label)) : String(s.sections.length);
-    if (key !== padsKey) {
-      padsKey = key;
-      $('pads').innerHTML = song
-        ? song.sections.map((i, n) => { const x = s.sections[i]; return `<button class="pad" data-sec="${i}"><span class="k">${n < 9 ? n + 1 : ''}</span><span class="n">${esc(x.label)}</span><span class="len">${bars(x.end - x.start, s)}</span><div class="fill"></div></button>`; }).join('')
-        : `<div class="empty">No locators found. In Live's Arrangement View, add a locator at each section and name it like <b>Song Title: Verse</b>. Add one named <b>END</b> where a song stops.</div>`;
-    }
-    document.querySelectorAll('#pads .pad').forEach((p) => {
-      const i = Number(p.dataset.sec), x = s.sections[i];
-      const looping = isLooping(s, x);
-      p.classList.toggle('current', i === s.current);
-      p.classList.toggle('queued', !!s.queued && s.queued.index === i);
-      p.classList.toggle('looping', looping);
-      p.querySelector('.fill').style.width = i === s.current ? `${Math.min(100, ((s.time - x.start) / (x.end - x.start)) * 100)}%` : '0';
-    });
-  }
-
-  function renderSetlist(s) {
+  function renderPerformance(s, song, inSong, cur, inLoop) {
     const playable = s.songs.filter((x) => !x.skip);
-    const total = playable.reduce((a, x) => a + beatsToSec(x.end - x.start), 0);
-    const cur = s.songs[s.currentSong];
-    const left = playable.filter((x, i) => !cur || s.songs.indexOf(x) >= s.currentSong).reduce((a, x) => a + beatsToSec(x.end - Math.max(x.start, x === cur ? s.time : x.start)), 0);
-    $('setSummary').textContent = s.songs.length ? `${playable.length} songs · ${clock(total)} total · ${clock(left)} left` : 'No songs found in Live';
+    const n = song ? playable.indexOf(song) : -1;
+    $('songPos').textContent = song ? `${n >= 0 ? `${n + 1} of ${playable.length}` : 'Skipped'}${inSong ? '' : ' · up next'}` : '';
+    $('songTitle').textContent = song ? song.title : s.sections.length ? '—' : 'No songs found';
+    $('secName').textContent = inSong && cur ? cur.label : '';
+    $('secName').classList.toggle('loop', inLoop);
+    $('notes').hidden = !(song && song.notes);
+    $('notes').textContent = song ? song.notes : '';
+    $('elapsed').textContent = song && inSong ? clock(sec2(s.time - song.start)) : '0:00';
+    $('remain').textContent = song ? `−${clock(sec2(song.end - (inSong ? s.time : song.start)))}` : '0:00';
 
-    const key = JSON.stringify([editing, s.tempo.toFixed(0), s.songs.map((x) => [x.id, x.notes, x.skip, x.after, x.end - x.start, x.sections.length])]);
-    if (key !== songsKey) {
-      songsKey = key;
-      let n = 0;
-      $('songs').innerHTML = s.songs.map((x, i) => {
-        const num = x.skip ? '–' : ++n;
-        const sub = `${clock(beatsToSec(x.end - x.start))} · ${x.sections.length} section${x.sections.length === 1 ? '' : 's'}${x.after === 'next' ? ' · <span class="segue">plays into next</span>' : ''}`;
-        if (!editing) return `<li class="song" data-id="${esc(x.id)}"><span class="num">${num}</span><div><div class="t">${esc(x.title)}</div><div class="sub">${sub}</div></div><span class="badge"></span></li>`;
-        return `<li class="song editing" data-id="${esc(x.id)}"><span class="num">${num}</span><div><div class="t">${esc(x.title)}</div><div class="sub">${sub}</div></div>
-          <div class="ed">
-            <div class="edrow">
-              <button data-ed="up" ${i === 0 ? 'disabled' : ''} aria-label="Move up">↑</button>
-              <button data-ed="down" ${i === s.songs.length - 1 ? 'disabled' : ''} aria-label="Move down">↓</button>
-              <select aria-label="At the end of ${esc(x.title)}"><option value="stop"${x.after === 'stop' ? ' selected' : ''}>Stop at the end</option><option value="next"${x.after === 'next' ? ' selected' : ''}>Play into next song</option></select>
-              <label class="chk"><input type="checkbox"${x.skip ? ' checked' : ''}> Skip</label>
-            </div>
-            <textarea placeholder="Notes shown on stage (capo, who starts, cues…)" aria-label="Notes for ${esc(x.title)}">${esc(x.notes)}</textarea>
-          </div></li>`;
-      }).join('');
+    const key = song ? song.id + song.sections.join() : '';
+    if (key !== barKey) {
+      barKey = key;
+      $('bar').innerHTML = song ? song.sections.map((i) => { const x = s.sections[i]; return `<button class="seg" data-sec="${i}" style="flex-grow:${x.end - x.start}"><div class="fill"></div><span>${esc(x.label)}</span></button>`; }).join('') : '';
     }
-    document.querySelectorAll('#songs .song').forEach((li) => {
-      const i = s.songs.findIndex((x) => x.id === li.dataset.id);
-      const queued = s.queued && s.sections[s.queued.index] && s.sections[s.queued.index].songId === li.dataset.id && i !== s.currentSong;
-      li.classList.toggle('current', i === s.currentSong);
-      li.classList.toggle('next', i === s.nextSong && s.currentSong >= 0);
-      li.classList.toggle('queued', !!queued);
-      li.classList.toggle('skip', s.songs[i] && s.songs[i].skip);
-      const b = li.querySelector('.badge');
-      if (b) b.textContent = i === s.currentSong ? (s.playing ? 'Now' : 'Ready') : queued ? 'Queued' : i === s.nextSong && s.currentSong >= 0 ? 'Next' : '';
+    document.querySelectorAll('#bar .seg').forEach((el) => {
+      const i = Number(el.dataset.sec), x = s.sections[i], isCur = inSong && i === s.current;
+      el.classList.toggle('current', isCur);
+      el.classList.toggle('played', inSong && i < s.current);
+      el.classList.toggle('looping', isLooping(s, x));
+      el.classList.toggle('queued', !!s.queued && s.queued.index === i);
+      el.firstChild.style.width = isCur ? `${Math.min(100, ((s.time - x.start) / (x.end - x.start)) * 100)}%` : '';
+    });
+    const a = inLoop ? s.loop.start : cur ? cur.start : 0, b = inLoop ? loopEnd(s) : cur ? cur.end : 1;
+    $('secbar').classList.toggle('loop', inLoop);
+    $('secbar').firstChild.style.width = inSong ? `${Math.min(100, ((s.time - a) / (b - a)) * 100)}%` : '0';
+
+    const nx = inSong ? s.songs[s.nextSong] : null;
+    $('next').innerHTML = !song ? '' : !inSong ? '<span class="l">Press play to start</span>'
+      : nx ? `<span class="l">Next</span><b>${esc(nx.title)}</b><span class="h">${song.after === 'next' ? 'plays straight into it' : 'stops after this song'}</span>`
+      : '<span class="l">Last song</span>';
+  }
+
+  function renderSetlist(s, song, inSong) {
+    const playable = s.songs.filter((x) => !x.skip);
+    $('setSummary').innerHTML = s.songs.length ? `<b>${playable.length} songs</b> · ${clock(playable.reduce((a, x) => a + sec2(x.end - x.start), 0))}` : '';
+    const isOpen = (x, i) => !editing && (opened.has(x.id) || (prefs.expand && i === s.currentSong));
+    const key = JSON.stringify([editing, prefs.expand, [...opened], s.currentSong, Math.round(s.tempo), s.songs.map((x) => [x.id, x.notes, x.skip, x.after, x.sections])]);
+    if (key !== listKey) {
+      listKey = key;
+      let n = 0;
+      $('songs').innerHTML = !s.songs.length
+        ? `<div class="empty">No songs yet. In Live's Arrangement View, name locators like <b>Song Title: Verse</b>, and add one named <b>END</b> where each song stops.</div>`
+        : s.songs.map((x, i) => {
+          const num = x.skip ? '–' : ++n;
+          const head = `<div class="row"><div class="fill"></div><span class="num">${num}</span><span class="t">${esc(x.title)}</span><span class="d">${clock(sec2(x.end - x.start))}</span>${editing ? '' : `<button class="chev" aria-label="Show sections"><svg viewBox="0 0 24 24"><path d="m9 6-1.4 1.4 4.6 4.6-4.6 4.6L9 18l6-6z"/></svg></button>`}</div>`;
+          if (editing) {
+            return `<li class="song${x.skip ? ' skip' : ''}" data-id="${esc(x.id)}">${head}<div class="ed"><div class="r">
+              <button data-ed="up" ${i ? '' : 'disabled'} aria-label="Move up">↑</button><button data-ed="down" ${i < s.songs.length - 1 ? '' : 'disabled'} aria-label="Move down">↓</button>
+              <select aria-label="At the end"><option value="stop"${x.after === 'stop' ? ' selected' : ''}>Stop at the end</option><option value="next"${x.after === 'next' ? ' selected' : ''}>Play into next song</option></select>
+              <label><input type="checkbox"${x.skip ? ' checked' : ''}> Skip</label></div>
+              <textarea placeholder="Notes for the stage" aria-label="Notes">${esc(x.notes)}</textarea></div></li>`;
+          }
+          const secs = isOpen(x, i) ? `<ul class="secs">${x.sections.map((j) => `<li class="row" data-sec="${j}"><div class="fill"></div><span class="t">${esc(s.sections[j].label)}</span><span class="lp"></span><span class="d">${clock(sec2(s.sections[j].end - s.sections[j].start))}</span></li>`).join('')}</ul>` : '';
+          return `<li class="song${x.skip ? ' skip' : ''}${isOpen(x, i) ? ' open' : ''}" data-id="${esc(x.id)}">${head}${x.notes ? `<div class="note">${esc(x.notes)}</div>` : ''}${secs}</li>`;
+        }).join('');
+    }
+    if (editing) return;
+    const qSec = s.queued && s.sections[s.queued.index];
+    document.querySelectorAll('#songs > .song').forEach((li) => {
+      const i = s.songs.findIndex((x) => x.id === li.dataset.id), x = s.songs[i];
+      if (!x) return;
+      const isCur = i === s.currentSong;
+      li.classList.toggle('current', isCur);
+      li.classList.toggle('queued', !!qSec && qSec.songId === x.id && x.sections[0] === s.queued.index && !isCur);
+      li.querySelector('.row .fill').style.width = isCur ? `${Math.min(100, ((s.time - x.start) / (x.end - x.start)) * 100)}%` : '0';
+      li.querySelectorAll('.secs .row').forEach((r) => {
+        const j = Number(r.dataset.sec), sec = s.sections[j], c = isCur && j === s.current;
+        r.classList.toggle('current', c);
+        r.classList.toggle('queued', !!s.queued && s.queued.index === j && !(qSec.songId !== x.id));
+        r.classList.toggle('looping', isLooping(s, sec));
+        r.querySelector('.lp').textContent = isLooping(s, sec) ? 'Loop' : '';
+        r.querySelector('.fill').style.width = c ? `${Math.min(100, ((s.time - sec.start) / (sec.end - sec.start)) * 100)}%` : '0';
+      });
     });
   }
 
-  setMode(mode);
-  setView(store.get('view', 'perform'));
-  transport.subscribe(render, () => { $('dot').classList.remove('on'); $('conn').textContent = 'Bridge offline, retrying…'; });
+  applyPrefs();
+  transport.subscribe(render, () => { $('dot').classList.remove('on'); $('dot').title = 'Bridge offline, retrying…'; });
 </script>
 </body>
 </html>

@@ -38,6 +38,7 @@ class LiveBridge extends EventEmitter {
     this.rawCues = '';
     this.setlist = { songs: [] };
     this.endHandled = null; // song id whose end has already been acted on
+    this.jumpInFlightUntil = 0; // wall-clock ms; a sent jump hasn't landed yet
     this.state = {
       connected: false,
       playing: false,
@@ -211,7 +212,7 @@ class LiveBridge extends EventEmitter {
   _checkSongEnd() {
     const s = this.state;
     const song = s.songs[s.currentSong];
-    if (!s.playing || !song || this.endHandled === song.id || s.queued) return;
+    if (!s.playing || !song || this.endHandled === song.id || s.queued || Date.now() < this.jumpInFlightUntil) return;
     const loopEnd = s.loop.start + s.loop.length;
     if (s.loop.on && s.time >= s.loop.start && s.time < loopEnd) return; // vamping: never end the song
     const next = s.songs[s.nextSong];
@@ -226,23 +227,29 @@ class LiveBridge extends EventEmitter {
       this.endHandled = song.id;
       this.send('/live/song/stop_playing');
       s.playing = false;
-      if (next) setTimeout(() => this.send('/live/song/cue_point/jump', [s.sections[next.sections[0]].cue]), 250);
+      if (next) setTimeout(() => this._jump([s.sections[next.sections[0]].cue]), 250);
       this._action(next ? `${song.title} ended · ready: ${next.title}` : `${song.title} ended · end of set`);
     }
   }
 
-  _goToSong(i) {
+  // at: 'song' (end of current song, default) | 'section' (end of section) | 'now' (next quantize step)
+  _goToSong(i, at = 'song') {
     const s = this.state;
     const song = s.songs[i];
     if (!song) throw new Error('No such song');
     const sec = s.sections[song.sections[0]];
-    if (s.playing) {
-      s.queued = { index: song.sections[0], keepLoop: false };
+    if (s.playing && at === 'now') {
+      s.queued = null;
+      if (s.loop.on) this._setLoop(false);
+      this._jump([sec.cue]);
+      this._action(`Jump → ${song.title}`);
+    } else if (s.playing) {
+      s.queued = { index: song.sections[0], keepLoop: false, at: at === 'section' ? 'section' : 'song' };
       this._action(`Queued ${song.title}`);
       this._checkQueue();
     } else {
       if (s.loop.on) this._setLoop(false);
-      this.send('/live/song/cue_point/jump', [sec.cue]);
+      this._jump([sec.cue]);
       this.endHandled = null;
       this._action(`Ready: ${song.title}`);
     }
@@ -257,6 +264,9 @@ class LiveBridge extends EventEmitter {
     const s = this.state;
     const cur = s.sections[s.current];
     let end = cur ? cur.end : s.sections[0] ? s.sections[0].start : Infinity;
+    // A song queued "at song end" waits for the end of the current song.
+    const song = s.songs[s.currentSong];
+    if (s.queued && s.queued.at === 'song' && song) end = song.end;
     const loopEnd = s.loop.start + s.loop.length;
     if (s.loop.on && s.time >= s.loop.start && s.time < loopEnd) end = loopEnd;
     return end;
@@ -276,8 +286,17 @@ class LiveBridge extends EventEmitter {
     this.state.queued = null;
     if (!sec) return;
     if (this.state.loop.on && !keepLoop) this._setLoop(false);
-    this.send('/live/song/cue_point/jump', [sec.cue]);
+    this._jump([sec.cue]);
     this._action(`Queued jump → ${sec.name}`);
+  }
+
+  // Live lands the jump on the next quantize step; until then, don't treat
+  // reaching the song's end as the song ending.
+  _jump(args) {
+    const s = this.state;
+    const q = this.quantBeats() || 0;
+    this.jumpInFlightUntil = Date.now() + ((q * 60) / s.tempo) * 1000 + 300;
+    this.send('/live/song/cue_point/jump', args);
   }
 
   _setLoop(on) {
@@ -311,12 +330,12 @@ class LiveBridge extends EventEmitter {
         // Immediate (Live still quantizes it to the next grid line while playing).
         s.queued = null;
         if (s.loop.on) this._setLoop(false);
-        this.send('/live/song/cue_point/jump', [sec.cue]);
+        this._jump([sec.cue]);
         this._action(`Jump → ${sec.name}`);
         break;
       case 'queue':
-        s.queued = { index: cmd.index, keepLoop: false };
-        this._action(`Queued ${sec.name} (after current section)`);
+        s.queued = { index: cmd.index, keepLoop: false, at: cmd.at === 'song' ? 'song' : 'section' };
+        this._action(`Queued ${sec.label || sec.name}`);
         this._checkQueue();
         break;
       case 'cancelQueue':
@@ -337,11 +356,11 @@ class LiveBridge extends EventEmitter {
         this._action('Loop released');
         break;
       case 'playSong':
-        this._goToSong(songIdx(cmd.id));
+        this._goToSong(songIdx(cmd.id), cmd.at);
         break;
       case 'nextSong':
         if (s.nextSong < 0) throw new Error('No next song');
-        this._goToSong(s.nextSong);
+        this._goToSong(s.nextSong, cmd.at);
         break;
       case 'restartSong': {
         // Stopped at a song's start: step back to the previous setlist song.
@@ -349,7 +368,7 @@ class LiveBridge extends EventEmitter {
         if (song && (s.playing || s.time - song.start > 0.5)) {
           s.queued = null;
           if (s.loop.on) this._setLoop(false);
-          this.send('/live/song/cue_point/jump', [s.sections[song.sections[0]].cue]);
+          this._jump([s.sections[song.sections[0]].cue]);
           this._action(`Restart ${song.title}`);
         } else {
           let j = (song ? s.currentSong : s.nextSong) - 1;

@@ -71,10 +71,16 @@ test('end of song against fake Live', async (t) => {
     assert.ok(live.song.playing);
   });
 
-  await t.test('next song while playing is queued for the end of the section', async () => {
+  await t.test('next song while playing: at the end of the section, or of the song', async () => {
     await until(() => s.time > 260 && s.time < 280); // Paper Lanterns: Verse (256–288)
-    bridge.command({ type: 'nextSong' });            // → Low Orbit
+    bridge.command({ type: 'nextSong', at: 'section' }); // → Low Orbit
     await until(() => live.song.jumps.length === 2);
     assert.deepStrictEqual(live.song.jumps[1], { to: 104, at: 288 });
+    await until(() => s.time > 106 && s.time < 120); // Low Orbit: Intro; song ends at 232
+    bridge.command({ type: 'playSong', id: 'Glass Harbor' }); // default: end of song
+    await wait(300);
+    assert.strictEqual(live.song.jumps.length, 2, 'must wait for the end of the song');
+    await until(() => live.song.jumps.length === 3);
+    assert.deepStrictEqual(live.song.jumps[2], { to: 0, at: 232 });
   });
 });

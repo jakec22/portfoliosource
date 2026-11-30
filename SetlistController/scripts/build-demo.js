@@ -106,8 +106,9 @@ ready.then(() => {
 `;
 
 const simPanel = `
-  <section class="card sim">
-    <div class="simhead"><b>Simulated Live</b><span>Running in your browser. On your Mac, this talks to Ableton instead.</span></div>
+  <hr>
+  <section class="sim">
+    <div class="simhead"><b>Simulated Live</b><span>This demo runs in your browser. On your Mac it talks to Ableton.</span></div>
     <div class="simrow">
       <label for="simTempo">Tempo <b id="simTempoVal">120</b></label>
       <input id="simTempo" type="range" min="60" max="200" step="1" value="120">
@@ -126,11 +127,11 @@ const simPanel = `
   </section>`;
 
 const simStyle = `
-  .sim { border-style: dashed; }
-  .simhead { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; margin-bottom: 10px; }
+  .sim { padding: 8px 10px 10px; }
+  .simhead { display: grid; gap: 2px; margin-bottom: 10px; }
   .simhead span { color: var(--dim); font-size: 13px; }
   .simrow { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px 12px; align-items: center; font-size: 14px; }
-  .simrow input[type=range] { width: 100%; accent-color: var(--play); }
+  .simrow input[type=range] { width: 100%; accent-color: var(--accent); }
   .simrow select { font: inherit; font-size: 16px; color: var(--text); background: var(--raise); border: 1px solid var(--line); border-radius: 10px; padding: 8px; }
 `;
 

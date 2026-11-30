@@ -39,10 +39,21 @@ These settings are saved to `setlist.json` next to the code. Set `SETLIST_FILE` 
 
 ### On stage
 
-- **Play/Stop**, **Restart** (press it again at the start of a song to go to the previous song) and **Next song**. While playing, Next song waits for the end of the current section.
-- **Section pads** for the current song. The Queue / Jump / Loop switch sets what tapping a pad does. You can also tap a section on the song timeline.
-- **Laptop keys:** `Space` play/stop, `→` / `Page Down` next song, `←` / `Page Up` restart, `1`–`9` sections, `Q` `J` `L` switch mode, `Esc` cancel queue. Most Bluetooth page-turner pedals send arrows or Page Up/Down, so they work as foot switches.
-- On a phone or narrow tablet, switch between **Perform** and **Setlist** with the tabs at the bottom.
+There are two views. Switch between them at the top left:
+- **Performance:** the song title and current section in large type, plus the time left in the song. Below them is the song bar: tap a section on it to go there. A thin bar shows progress through the current section, and the next song is shown at the bottom.
+- **Setlist:** the songs in play order with their lengths. The current song expands to show its sections. Use the arrow on any song to open it. Tap a song or section to go there.
+
+The bar along the bottom has the gear menu, then **Restart** (press it at the start of a song to go to the previous song), **Play/Stop**, **Next song** and **Loop** (loops the current section). It also shows what's queued (tap to cancel) and the bar/beat. A queued song or section blinks until it starts, and tapping it again cancels it.
+
+Everything else is in the **gear menu**:
+- **Jump mode:**
+  - *Dynamic* (default): songs change at the end of the song, sections at the end of the section.
+  - *End of section:* songs and sections both change at the end of the current section.
+  - *Quantized:* changes on the next step of Live's global quantization.
+- **Auto-expand current song**, **Show both views** (setlist beside performance on wide screens), and **Lock**, which ignores taps on songs and sections.
+- **Edit setlist:** reorder songs, skip a song, write notes, and choose what happens at the end of each song.
+
+**Laptop keys:** `Space` play/stop, `→` / `Page Down` next song, `←` / `Page Up` restart, `1`–`9` sections, `L` loop, `Esc` cancel the queued jump. Most Bluetooth page-turner pedals send arrows or Page Up/Down, so they work as foot switches.
 
 ## Setup
 
@@ -97,9 +108,9 @@ The tests run the real bridge against the simulator over UDP. They check that qu
 - `POST /api/command` takes JSON, one of:
   - `{"type":"play"}`, `{"type":"continue"}`, `{"type":"stop"}`
   - `{"type":"jump","index":2}`
-  - `{"type":"queue","index":0}`, `{"type":"cancelQueue"}`
+  - `{"type":"queue","index":0}` (`"at":"song"` waits for the end of the song), `{"type":"cancelQueue"}`
   - `{"type":"loop","index":1}`, `{"type":"unloop"}`
-  - `{"type":"playSong","id":"Glass Harbor"}`, `{"type":"nextSong"}`, `{"type":"restartSong"}`
+  - `{"type":"playSong","id":"Glass Harbor","at":"song"}`, `{"type":"nextSong","at":"section"}`, `{"type":"restartSong"}`. `at` is `song` (end of current song, default), `section` or `now`.
   - `{"type":"updateSong","id":"…","notes":"…","skip":false,"after":"stop"|"next"}`
   - `{"type":"moveSong","id":"…","to":0}`
   - `{"type":"refresh"}` re-reads the locators. They are also re-read every 2 seconds.
