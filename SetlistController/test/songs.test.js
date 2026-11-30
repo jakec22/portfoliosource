@@ -142,3 +142,24 @@ test('back button queues the start of the song, twice goes to the previous song'
   await until(() => live.song.jumps.length === 2);
   assert.deepStrictEqual(live.song.jumps[1], { to: 0, at: 120 });
 });
+
+test('restart button puts the playhead on the song start immediately', async (t) => {
+  const live = await createFakeLive({ port: 12600, replyPort: 12601, tempo: 480 });
+  const bridge = new LiveBridge({ port: 12600, listenPort: 12601 });
+  await bridge.start();
+  t.after(() => { bridge.stop(); live.close(); });
+  const s = bridge.state;
+  await until(() => s.connected && s.songs.length === 3);
+
+  bridge.command({ type: 'playSong', id: 'Low Orbit' });
+  await until(() => live.song.time === 104);
+  bridge.command({ type: 'continue' });
+  await until(() => s.time > 125 && s.time < 140); // Low Orbit: Verse
+  bridge.command({ type: 'loop', index: s.current });
+  bridge.command({ type: 'restartNow' });
+  await wait(50); // well under one beat at this tempo
+  assert.ok(live.song.time >= 104 && live.song.time < 106, `playhead at ${live.song.time}`);
+  assert.strictEqual(live.song.playing, true, 'keeps playing');
+  assert.strictEqual(live.song.loop, false, 'loop released');
+  assert.strictEqual(s.queued, null);
+});

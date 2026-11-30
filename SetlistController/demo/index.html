@@ -111,7 +111,7 @@
   .empty { color: var(--dim); padding: 24px var(--gut-r) 24px var(--gut); max-width: 60ch; }
 
   /* Transport */
-  .transport { display: flex; align-items: center; gap: 6px; padding: 8px var(--gut-r) max(8px, env(safe-area-inset-bottom, 0px)) var(--gut); border-top: 1px solid var(--line); background: var(--panel); }
+  .transport { position: relative; display: flex; align-items: center; gap: 6px; padding: 8px var(--gut-r) max(8px, env(safe-area-inset-bottom, 0px)) var(--gut); border-top: 1px solid var(--line); background: var(--panel); }
   .tb { width: 56px; height: 52px; border-radius: 12px; display: grid; place-items: center; color: var(--text); flex: none; }
   .tb:active { background: var(--raise); }
   .tb svg { width: 26px; height: 26px; }
@@ -138,10 +138,10 @@
   .scrim { position: fixed; inset: 0; z-index: 9; }
 
   @media (max-width: 560px) {
-    .tb { width: 48px; }
-    .tb.play { width: 64px; }
     .clock { display: none; }
-    .chip { max-width: 30vw; }
+    .tb { width: 44px; }
+    .tb.play { width: 60px; }
+    .chip { position: absolute; right: var(--gut-r); bottom: calc(100% + 8px); max-width: calc(100vw - 32px); background: #3a2d10; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5); }
     .bar { height: 54px; }
   }
   @media (prefers-reduced-motion: reduce) { .queued > .row .t, .row.queued .t, .bar .seg.queued span { animation: none; } }
@@ -194,6 +194,7 @@
       <button class="tb gear" id="gearBtn" aria-label="Settings" aria-expanded="false"><svg viewBox="0 0 24 24"><path d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Zm8.6 4.9-1.9 1.1.2 2.2-2 1.2-1.9-1.1-1.9 1.4L11 20.6l-1.1-2.2-2.2-.3-.8-2.2-2-.9.1-2.3L3.4 11l1.5-1.7-.3-2.2 2.1-.9.9-2.1 2.2.3L11.5 3l1.6 1.6 2.2-.3.8 2.1 2 1.1-.3 2.2 1.6 1.6-.8 2.1Z"/></svg></button>
       <div class="mid">
         <button class="tb" id="backBtn" aria-label="Back to start of song; press again for previous song"><svg viewBox="0 0 24 24"><path d="M6 5h2v14H6zM20 5v14L9.5 12z"/></svg></button>
+        <button class="tb" id="restartBtn" aria-label="Restart song now" title="Restart song now (R)"><svg viewBox="0 0 24 24"><path d="M12 5V2L7 6l5 4V7a6 6 0 1 1-6 6H4a8 8 0 1 0 8-8Z"/></svg></button>
         <button class="tb play" id="playBtn" aria-label="Play"><svg viewBox="0 0 24 24" id="playIcon"><path d="M7 4.5v15L20 12z"/></svg></button>
         <button class="tb" id="nextBtn" aria-label="Next song"><svg viewBox="0 0 24 24"><path d="M4 5v14L14.5 12zM16 5h2v14h-2z"/></svg></button>
         <button class="tb" id="loopBtn" aria-label="Loop current section" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M7 7h10v3l4-4-4-4v3H5v6h2zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2z"/></svg></button>
@@ -731,6 +732,21 @@ class LiveBridge extends EventEmitter {
         if (s.nextSong < 0) throw new Error('No next song');
         this._goToSong(s.nextSong, cmd.at);
         break;
+      case 'restartNow': {
+        // Dedicated restart: put the playhead on the song's first beat right
+        // away (no quantize wait), whether playing or stopped.
+        const song = s.songs[s.currentSong >= 0 ? s.currentSong : s.nextSong];
+        if (!song) throw new Error('No song to restart');
+        s.queued = null;
+        if (s.loop.on) this._setLoop(false);
+        this.jumpInFlightUntil = Date.now() + 300;
+        this.endHandled = null;
+        this.send('/live/song/set/current_song_time', [osc.f(song.start)]);
+        s.time = song.start;
+        this._updateCurrent();
+        this._action(`Restart ${song.title}`);
+        break;
+      }
       case 'restartSong': {
         // Back button. While playing it queues the start of the current song
         // (at: 'section' = end of this section, 'now' = next quantize step).
@@ -873,7 +889,7 @@ function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 
         case '/live/song/set/loop': song.loop = !!v; break;
         case '/live/song/set/loop_start': song.loopStart = v; break;
         case '/live/song/set/loop_length': song.loopLength = v; break;
-        case '/live/song/set/current_song_time': song.time = v; break;
+        case '/live/song/set/current_song_time': song.time = v; song.jumps.push({ to: v, at: null }); break;
         case '/live/song/cue_point/jump': {
           const cue = typeof v === 'string' ? song.cues.find((c) => c[0] === v) : song.cues[v];
           if (cue) jumpTo(cue[1]);
@@ -1041,6 +1057,7 @@ ready.then(() => {
     if (el('[data-cmd]')) return send({ type: el('[data-cmd]').dataset.cmd });
     if (el('#playBtn')) return send({ type: st.playing ? 'stop' : 'continue' });
     if (el('#backBtn')) return back();
+    if (el('#restartBtn')) return send({ type: 'restartNow' });
     if (el('#nextBtn')) return send({ type: 'nextSong', at: { dynamic: 'song', section: 'section', now: 'now' }[prefs.jump] });
     if (el('#loopBtn')) return toggleLoop();
     if (el('[data-ed]')) {
@@ -1113,6 +1130,7 @@ ready.then(() => {
     else if (k === 'ArrowLeft' || k === 'PageUp') back();
     else if (k === 'Escape') { setMenu(false); send({ type: 'cancelQueue' }); }
     else if (k === 'l') toggleLoop();
+    else if (k === 'r') send({ type: 'restartNow' });
     else if (/^[1-9]$/.test(k)) { const song = shownSong(st), i = song && song.sections[Number(k) - 1]; if (i !== undefined && !prefs.lock) goSection(i); }
     else return;
     e.preventDefault();

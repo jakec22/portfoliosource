@@ -43,7 +43,7 @@ There are two views. Switch between them at the top left:
 - **Performance:** the song title and current section in large type, plus the time left in the song. Below them is the song bar: tap a section on it to go there. A thin bar shows progress through the current section, and the next song is shown at the bottom.
 - **Setlist:** the songs in play order with their lengths. The current song expands to show its sections. Use the arrow on any song to open it. Tap a song or section to go there.
 
-The bar along the bottom has the gear menu, then **Back**, which queues a return to the start of the current song (Quantized mode jumps straight away). Press it again while that's queued, or when stopped at a song's start, to go to the previous song, **Play/Stop**, **Next song** and **Loop** (loops the current section). It also shows what's queued (tap to cancel) and the bar/beat. A queued song or section blinks until it starts, and tapping it again cancels it.
+The bar along the bottom has the gear menu, then **Back**, which queues a return to the start of the current song (Quantized mode jumps straight away). Press it again while that's queued, or when stopped at a song's start, to go to the previous song), **Restart** (↺: jumps to the song's first beat immediately, playing or stopped, and releases any loop or queued jump, **Play/Stop**, **Next song** and **Loop** (loops the current section). It also shows what's queued (tap to cancel) and the bar/beat. A queued song or section blinks until it starts, and tapping it again cancels it.
 
 Everything else is in the **gear menu**:
 - **Jump mode:**
@@ -53,7 +53,7 @@ Everything else is in the **gear menu**:
 - **Auto-expand current song**, **Show both views** (setlist beside performance on wide screens), and **Lock**, which ignores taps on songs and sections.
 - **Edit setlist:** reorder songs, skip a song, write notes, and choose what happens at the end of each song.
 
-**Laptop keys:** `Space` play/stop, `→` / `Page Down` next song, `←` / `Page Up` restart, `1`–`9` sections, `L` loop, `Esc` cancel the queued jump. Most Bluetooth page-turner pedals send arrows or Page Up/Down, so they work as foot switches.
+**Laptop keys:** `Space` play/stop, `→` / `Page Down` next song, `←` / `Page Up` restart, `1`–`9` sections, `L` loop, `R` restart song now, `Esc` cancel the queued jump. Most Bluetooth page-turner pedals send arrows or Page Up/Down, so they work as foot switches.
 
 ## Setup
 
@@ -108,6 +108,7 @@ The tests run the real bridge against the simulator over UDP. They check that qu
 - `POST /api/command` takes JSON, one of:
   - `{"type":"play"}`, `{"type":"continue"}`, `{"type":"stop"}`
   - `{"type":"jump","index":2}`
+  - `{"type":"restartNow"}` puts the playhead on the current song's first beat immediately
   - `{"type":"queue","index":0}` (`"at":"song"` waits for the end of the song), `{"type":"cancelQueue"}`
   - `{"type":"loop","index":1}`, `{"type":"unloop"}`
   - `{"type":"playSong","id":"Glass Harbor","at":"song"}`, `{"type":"nextSong","at":"section"}`, `{"type":"restartSong"}`. `at` is `song` (end of current song, default), `section` or `now`.

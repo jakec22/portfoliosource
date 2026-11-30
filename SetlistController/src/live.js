@@ -372,6 +372,21 @@ class LiveBridge extends EventEmitter {
         if (s.nextSong < 0) throw new Error('No next song');
         this._goToSong(s.nextSong, cmd.at);
         break;
+      case 'restartNow': {
+        // Dedicated restart: put the playhead on the song's first beat right
+        // away (no quantize wait), whether playing or stopped.
+        const song = s.songs[s.currentSong >= 0 ? s.currentSong : s.nextSong];
+        if (!song) throw new Error('No song to restart');
+        s.queued = null;
+        if (s.loop.on) this._setLoop(false);
+        this.jumpInFlightUntil = Date.now() + 300;
+        this.endHandled = null;
+        this.send('/live/song/set/current_song_time', [osc.f(song.start)]);
+        s.time = song.start;
+        this._updateCurrent();
+        this._action(`Restart ${song.title}`);
+        break;
+      }
       case 'restartSong': {
         // Back button. While playing it queues the start of the current song
         // (at: 'section' = end of this section, 'now' = next quantize step).
