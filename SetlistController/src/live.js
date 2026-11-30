@@ -67,6 +67,9 @@ class LiveBridge extends EventEmitter {
       // Live runs on the "Click & Pad" locator with its metronome on and the
       // song's clip on the Pads track. startBeat: where the click started.
       pad: null, // { id, playing, startBeat }
+      // A break between songs that ends by starting the next song: { id, title, at }
+      // (at = wall-clock ms when it starts). Any transport button cancels it.
+      countdown: null,
       // Planning Center Services LIVE, for display only (see pco-live.js).
       pcoFollow: true,
       pcoLive: { status: 'off', current: null, next: null },
@@ -147,6 +150,8 @@ class LiveBridge extends EventEmitter {
           // Stopped in Live while a click & pad song played: stop it properly.
           if (!v && s.playing && s.pad && s.pad.playing) { s.pad = { ...s.pad, playing: false, startBeat: null }; this._padLeave(); }
         }
+        if (v && !s.playing && Date.now() - (this.stopSentAt || 0) < 400) break; // reply sent before our Stop arrived
+        if (v && !s.playing && s.countdown) this._cancelCountdown();
         s.playing = !!v;
         this.liveRunning = !!v;
         if (s.playing && !s.setStartedAt) s.setStartedAt = Date.now();
@@ -313,6 +318,37 @@ class LiveBridge extends EventEmitter {
     this._action(`Loaded ${list.name} from Planning Center (${n} song${n === 1 ? '' : 's'})`);
   }
 
+  // ---- break between songs ----
+  _startCountdown(next, seconds) {
+    this._cancelCountdown();
+    const ms = Math.max(1, Number(seconds) || 10) * 1000;
+    this.state.countdown = { id: next.id, title: next.title, at: Date.now() + ms };
+    this.countdownTimer = setTimeout(() => this._countdownFire(), ms);
+  }
+
+  _cancelCountdown() {
+    clearTimeout(this.countdownTimer);
+    this.countdownTimer = null;
+    this.state.countdown = null;
+  }
+
+  // The break is over: start the song that's been set up.
+  _countdownFire() {
+    const s = this.state;
+    const c = s.countdown;
+    this._cancelCountdown();
+    if (!c || s.playing) return;
+    const song = s.songs.find((x) => x.id === c.id);
+    if (!song) return;
+    if (song.kind === 'pad') {
+      if (!s.pad || s.pad.id !== song.id) s.pad = { id: song.id, playing: false, startBeat: null };
+      this._padPlay();
+    } else {
+      this.send('/live/song/start_playing');
+    }
+    this._action(`Break over · ${song.title}`);
+  }
+
   // Display only: where Planning Center Services LIVE is. Never touches the transport.
   setPcoLive(v) {
     this.state.pcoLive = v;
@@ -379,6 +415,7 @@ class LiveBridge extends EventEmitter {
       s.pad = { id: next.id, playing: false, startBeat: null };
       this._updateCurrent();
       if (song.after === 'next') setTimeout(() => this._padPlay(), 250);
+      if (song.after === 'gap') this._startCountdown(next, song.gap);
       this._action(song.after === 'next' ? `Segue → ${next.title}` : `${song.title} ended · ready: ${next.title}`);
       return;
     }
@@ -394,7 +431,8 @@ class LiveBridge extends EventEmitter {
       this.send('/live/song/stop_playing');
       s.playing = false;
       if (next) setTimeout(() => this._jump([s.sections[next.sections[0]].cue]), 250);
-      this._action(next ? `${song.title} ended · ready: ${next.title}` : `${song.title} ended · end of set`);
+      if (next && song.after === 'gap') this._startCountdown(next, song.gap);
+      this._action(next ? `${song.title} ended · ${song.after === 'gap' && next ? `break, then ${next.title}` : `ready: ${next.title}`}` : `${song.title} ended · end of set`);
     }
   }
 
@@ -644,6 +682,10 @@ class LiveBridge extends EventEmitter {
     const sec = s.sections[cmd.index];
     const needsSection = ['jump', 'queue', 'loop'].includes(cmd.type);
     if (needsSection && !sec) throw new Error(`No section at index ${cmd.index}`);
+    if (s.countdown && ['play', 'continue', 'stop', 'jump', 'queue', 'loop', 'playSong', 'nextSong', 'restartNow', 'restartSong', 'cancelQueue', 'cancelCountdown'].includes(cmd.type)) {
+      this._cancelCountdown();
+      if (cmd.type === 'cancelCountdown' || cmd.type === 'cancelQueue') this._action('Break cancelled');
+    }
     if (needsSection && s.pad) this._padExit();
     const songIdx = (id) => {
       const i = s.songs.findIndex((x) => x.id === id);
@@ -667,9 +709,10 @@ class LiveBridge extends EventEmitter {
         if (s.pad && s.pad.playing) {
           this.padSettleUntil = Date.now() + 800;
           s.pad = { ...s.pad, playing: false, startBeat: null };
-          s.playing = false;
           this._padLeave();
         }
+        s.playing = false; // don't wait for Live's next status reply
+        this.stopSentAt = Date.now();
         this._action('Stop');
         break;
       case 'jump':
@@ -683,6 +726,8 @@ class LiveBridge extends EventEmitter {
         s.queued = { index: cmd.index, keepLoop: false, at: cmd.at === 'song' ? 'song' : 'section' };
         this._action(`Queued ${sec.label || sec.name}`);
         this._checkQueue();
+        break;
+      case 'cancelCountdown':
         break;
       case 'cancelQueue':
         s.queued = null;
@@ -790,7 +835,8 @@ class LiveBridge extends EventEmitter {
         this._editSetlist((list) => {
           const e = list[i];
           if (typeof cmd.skip === 'boolean') e.skip = cmd.skip;
-          if (cmd.after === 'stop' || cmd.after === 'next') e.after = cmd.after;
+          if (['stop', 'next', 'gap'].includes(cmd.after)) e.after = cmd.after;
+          if (cmd.gap !== undefined) e.gap = Math.min(600, Math.max(1, Math.round(Number(cmd.gap) || 10)));
         });
         break;
       }

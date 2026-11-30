@@ -74,25 +74,22 @@ The app already launches pads. This is the Live-side build.
 - [ ] **[check]** Change the plan in Planning Center → **Update from Planning Center** rebuilds the setlist and keeps its must-end-by time.
 - [ ] **[code]** Fixes for anything your account returns differently from the sample data.
 
-## 4. PCO Live → web app (read-only). Not built yet.
+## 4. PCO Live → web app (read-only, display only)
 
-The goal: when someone advances **Services LIVE** in Planning Center, the web app follows. It only ever **reads** from Planning Center and never writes to Services or Services LIVE.
+Decided: PCO Live **only displays**. It never advances, queues or stops anything. Transitions between songs come from each song's end setting (section 5).
 
-- [ ] **[code]** Read the plan's LIVE position (current item) with GET requests only, about every 2–3 seconds. Planning Center allows about 100 requests per 20 seconds.
-- [ ] **[code]** Show the current PCO Live item in the app, for example "PCO Live: Announcements", with the matching row highlighted in the setlist.
-- [ ] **[code]** When PCO Live moves to a **song** item, act on the matching song according to a setting in the gear menu:
-  - **Off**
-  - **Show only:** highlight, no transport change
-  - **Get ready when stopped** (suggested default)
-  - **Queue (follows jump mode):** also while playing
-- [ ] **[code]** Guard rails:
-  - never interrupt a song that's playing unless "Queue" is chosen
-  - ignore PCO Live stepping backwards
-  - show clearly when following is on
-  - keep working normally if Planning Center can't be reached
-- [ ] **[code]** Tests against a fake PCO Live (sample data that changes over time), plus a read-only check that every request is a GET.
-- [ ] **[check]** On your account: the LIVE endpoint and its response match what the community projects describe. They disagree on the exact path, so this needs a real check.
-- [ ] **[you]** Decide which behaviour you want while a song is playing: show only, or queue.
+- [x] **[code]** Read the plan's LIVE position (current and next item) every 3 seconds, GET only.
+- [x] **[code]** Strip under the top bar: the current item (song, break or section) and what's next. The matching setlist row is marked "PCO Live".
+- [x] **[code]** "Follow PCO Live" on/off switch in the gear menu. When Planning Center can't be reached, the strip keeps the last position and says so.
+- [x] **[code]** Tests: breaks and songs, matching, not live yet, errors, no effect on a playing or stopped song, GET-only.
+- [ ] **[check]** With a real plan: start Services LIVE in Planning Center and step through it. The strip should follow within about 3 seconds. The LIVE endpoint path comes from community projects, so if the strip says "Can't check Planning Center", send the message.
+- [ ] **[check]** Songs in the plan are marked on the right setlist row. Breaks and headers are marked on the right divider.
+
+## 5. Transitions between songs
+
+- [x] **[code]** Per-song end setting: **Stop at the end** (full stop, press Play), **Play into next song** (straight in, on the downbeat), or **Break, then next song** (a countdown of N seconds, then the next song starts by itself).
+- [x] **[code]** Countdown on stage and in the transport chip. Stop or the chip cancels it; Play starts the next song straight away. Works into click & pad songs too.
+- [ ] **[check]** In Live: a break between two songs starts the next song cleanly after the countdown, and Stop during the countdown keeps everything stopped.
 
 ---
 

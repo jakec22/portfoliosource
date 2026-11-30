@@ -33,8 +33,9 @@ Any other plain locators right after an `END` wait for the next titled locator a
 The **Setlist** panel shows the songs in play order. Tap **Edit** to:
 - reorder songs by dragging the handle on the right (or with ↑/↓). The play order is independent of the arrangement. Each song stays linked to its own locators by name, so it keeps working if you reorder the setlist, move songs around in Live, or change their lengths. Notes, skip and end-of-song settings move with the song, and a queued jump follows its section.
 - choose what happens at the end of each song:
-  - **Stop at the end** (default): Live stops just before the next song and the playhead moves to the next song in the setlist, ready for Play.
+  - **Stop at the end** (default): a full stop. Live stops just before the next song, and the next setlist song is set up ready for Play.
   - **Play into next song**: the next setlist song starts on the downbeat where this one ends, even if it's somewhere else in the arrangement.
+  - **Break, then next song**: Live stops at the song's END, the next song is set up, and a countdown you set (in seconds) runs. When it reaches zero, the next song starts by itself. The Performance view shows "Starts in 0:08", and a chip in the transport bar shows the countdown. Stop, or tapping the chip, cancels the break and stays stopped. Play starts the next song straight away. This also works into a click & pad song.
 - skip a song for tonight.
 - write notes that show large on the Perform screen (capo, who counts in, cues).
 
@@ -66,6 +67,12 @@ Load a Planning Center Services plan as a setlist. This is **read-only**: the ap
 - If the plan changes, open the setlist menu and choose **Update from Planning Center**. That setlist is rebuilt from the current plan and keeps its must-end-by time.
 
 To try it without a token, run `PCO_FAKE=1 npm start`, which uses built-in sample plans.
+
+**Following PCO Live (display only):** when the active setlist was loaded from Planning Center, a strip under the top bar shows where Planning Center Services LIVE is. It shows the current item (a song, or a break such as "Announcements" or "Sermon") and what's next, and the matching row in the setlist is marked **PCO Live**.
+- The app checks every 3 seconds, reads only, and never writes to Planning Center.
+- It never starts, stops, queues or changes anything in the app or in Live, whether or not a song is playing.
+- Turn it off in the gear menu with **Follow PCO Live**.
+- If Planning Center can't be reached, the strip keeps the last position and says so.
 
 ### Click & pad songs
 

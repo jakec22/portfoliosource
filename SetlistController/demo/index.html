@@ -218,6 +218,23 @@
   .addpad { color: var(--loop); font-weight: 650; font-size: 15px; padding: 6px 0; }
   @media (max-width: 700px) { .padfields { grid-template-columns: 1fr 1fr; } .padfields .ti { grid-column: 1 / -1; } }
 
+  /* PCO Live strip (display only) */
+  .pcolive { display: flex; align-items: baseline; gap: 6px 14px; flex-wrap: wrap; padding: 8px var(--gut-r) 8px var(--gut); background: var(--panel); border-bottom: 1px solid var(--line); font-size: 15px; }
+  .pcolive .lbl { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 700; color: var(--loop); white-space: nowrap; }
+  .pcolive .lbl i { width: 8px; height: 8px; border-radius: 50%; background: var(--stop); }
+  .pcolive.idle .lbl i, .pcolive.err .lbl i { background: var(--faint); }
+  .pcolive .cur { font-weight: 700; font-size: 17px; }
+  .pcolive .kind { font-size: 12px; color: var(--dim); margin-left: 6px; font-weight: 500; }
+  .pcolive .nxt { color: var(--dim); }
+  .pcolive .nxt b { color: var(--text); font-weight: 600; }
+  .pcolive.err .cur, .pcolive.err .nxt { opacity: 0.6; }
+  .pcolive .msg { color: var(--dim); font-size: 13px; }
+  .song.pco > .row, .divider.pco { box-shadow: inset 3px 0 0 var(--loop); }
+  .song.pco > .row .t::after, .divider.pco b::after { content: 'PCO Live'; margin-left: 8px; padding: 1px 6px; border-radius: 5px; background: rgba(77, 163, 255, 0.16); color: var(--loop); font-size: 11px; font-weight: 700; vertical-align: middle; }
+  .gapl { display: inline-flex; align-items: center; gap: 6px; font-size: 15px; color: var(--dim); }
+  .gapl input { width: 4.5em !important; height: 40px !important; font-size: 16px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; }
+  .now .sec.count { color: var(--queue); }
+
   @media (max-width: 420px) { .now-clock { display: none; } }
   @media (max-width: 560px) {
     .hide-sm { display: none; }
@@ -242,6 +259,7 @@
   html, body { background: var(--bg); }
 </style>
 <div class="app" id="app" data-view="performance">
+  <div class="topwrap">
   <header class="top">
     <div class="views" role="tablist">
       <button role="tab" data-view="setlist" aria-selected="false">Setlist</button>
@@ -255,6 +273,8 @@
       <span class="hide-sm" id="tempo"></span><span class="dot" id="dot" title="Connection to Live"></span>
     </div>
   </header>
+  <div class="pcolive" id="pcoLive" hidden aria-live="polite"></div>
+  </div>
 
   <main>
     <section class="view setlist" aria-label="Setlist">
@@ -339,6 +359,7 @@
     <button class="opt" role="switch" data-opt="beats"><span>Beat flash<small>Dots that light up on every beat</small></span><svg class="ck" viewBox="0 0 24 24"><path d="m9 16.2-4.2-4.2-1.4 1.4L9 19 21 7l-1.4-1.4z"/></svg></button>
     <button class="opt" role="switch" data-opt="lock"><span>Lock<small>Tapping songs and sections does nothing</small></span><svg class="ck" viewBox="0 0 24 24"><path d="m9 16.2-4.2-4.2-1.4 1.4L9 19 21 7l-1.4-1.4z"/></svg></button>
     <hr>
+    <button class="opt" role="switch" id="pcoFollowOpt"><span>Follow PCO Live<small>Shows where Planning Center LIVE is. Display only: it never starts, stops or queues anything.</small></span><svg class="ck" viewBox="0 0 24 24"><path d="m9 16.2-4.2-4.2-1.4 1.4L9 19 21 7l-1.4-1.4z"/></svg></button>
     <div class="opt" id="padRig" role="note"></div>
     <button class="opt" id="editOpt"><span>Edit setlist<small>Order, skip, notes, what happens at the end</small></span></button>
     
@@ -429,7 +450,11 @@ define("./songs", function (module, exports, require) {
 // The setlist document ({ songs: [{ id, notes, skip, after }] }) sets the play
 // order and per-song options. Songs Live has but the document doesn't are appended.
 
-const DEFAULTS = { notes: '', skip: false, after: 'stop' }; // after: 'stop' | 'next'
+// after: 'stop' (full stop, press Play) | 'next' (straight into the next song)
+//        | 'gap' (stop, then the next song starts by itself after `gap` seconds)
+const DEFAULTS = { notes: '', skip: false, after: 'stop', gap: 10 };
+const AFTER = ['stop', 'next', 'gap'];
+const cleanGap = (v) => (Number.isFinite(Number(v)) && v !== null && v !== '' ? Math.min(600, Math.max(1, Math.round(Number(v)))) : 10);
 // The empty spot in the arrangement where click & pad songs play. Not a song.
 const CLICK_AREA = /^\s*click\s*(&|and|\+)?\s*pads?\s*$/i;
 const LEAD_IN = /^(count[\s-]*(in|off)?|click|pre[\s-]*roll|lead[\s-]*in|cue|metronome|intro click)$/i;
@@ -572,7 +597,7 @@ function cleanSetlist(x) {
   const out = {
     name: String(x.name || 'Setlist').slice(0, 60),
     targetEnd: /^\d{2}:\d{2}$/.test(x.targetEnd || '') ? x.targetEnd : null,
-    songs: (x.songs || []).filter((e) => e && typeof e.id === 'string').map((e) => ({ id: e.id, skip: !!e.skip, after: e.after === 'next' ? 'next' : 'stop' })),
+    songs: (x.songs || []).filter((e) => e && typeof e.id === 'string').map((e) => ({ id: e.id, skip: !!e.skip, after: AFTER.includes(e.after) ? e.after : 'stop', gap: cleanGap(e.gap) })),
   };
   const p = x.plan;
   if (p && typeof p === 'object') {
@@ -607,7 +632,7 @@ function orderSongs(songs, doc) {
     const s = byId.get(e.id);
     if (!s || used.has(e.id)) continue;
     used.add(e.id);
-    out.push(withNotes(s, { skip: e.skip, after: e.after }));
+    out.push(withNotes(s, { skip: e.skip, after: e.after, gap: e.gap }));
   }
   for (const s of songs) if (!used.has(s.id)) out.push(withNotes(s, {}));
   for (const s of pads) if (!used.has(s.id)) out.push(withNotes(s, { skip: true }));
@@ -624,7 +649,7 @@ function editSetlist(doc, ordered, fn) {
   const list = activeSetlist(doc);
   const ids = new Set(ordered.map((s) => s.id));
   const missing = list.songs.filter((e) => !ids.has(e.id));
-  const entries = ordered.map((s) => ({ id: s.id, skip: s.skip, after: s.after }));
+  const entries = ordered.map((s) => ({ id: s.id, skip: s.skip, after: s.after, gap: s.gap }));
   fn(entries);
   return { ...doc, setlists: doc.setlists.map((x) => (x === list ? { ...x, songs: [...entries, ...missing] } : x)) };
 }
@@ -758,6 +783,9 @@ class LiveBridge extends EventEmitter {
       // Live runs on the "Click & Pad" locator with its metronome on and the
       // song's clip on the Pads track. startBeat: where the click started.
       pad: null, // { id, playing, startBeat }
+      // A break between songs that ends by starting the next song: { id, title, at }
+      // (at = wall-clock ms when it starts). Any transport button cancels it.
+      countdown: null,
       // Planning Center Services LIVE, for display only (see pco-live.js).
       pcoFollow: true,
       pcoLive: { status: 'off', current: null, next: null },
@@ -838,6 +866,8 @@ class LiveBridge extends EventEmitter {
           // Stopped in Live while a click & pad song played: stop it properly.
           if (!v && s.playing && s.pad && s.pad.playing) { s.pad = { ...s.pad, playing: false, startBeat: null }; this._padLeave(); }
         }
+        if (v && !s.playing && Date.now() - (this.stopSentAt || 0) < 400) break; // reply sent before our Stop arrived
+        if (v && !s.playing && s.countdown) this._cancelCountdown();
         s.playing = !!v;
         this.liveRunning = !!v;
         if (s.playing && !s.setStartedAt) s.setStartedAt = Date.now();
@@ -1004,6 +1034,37 @@ class LiveBridge extends EventEmitter {
     this._action(`Loaded ${list.name} from Planning Center (${n} song${n === 1 ? '' : 's'})`);
   }
 
+  // ---- break between songs ----
+  _startCountdown(next, seconds) {
+    this._cancelCountdown();
+    const ms = Math.max(1, Number(seconds) || 10) * 1000;
+    this.state.countdown = { id: next.id, title: next.title, at: Date.now() + ms };
+    this.countdownTimer = setTimeout(() => this._countdownFire(), ms);
+  }
+
+  _cancelCountdown() {
+    clearTimeout(this.countdownTimer);
+    this.countdownTimer = null;
+    this.state.countdown = null;
+  }
+
+  // The break is over: start the song that's been set up.
+  _countdownFire() {
+    const s = this.state;
+    const c = s.countdown;
+    this._cancelCountdown();
+    if (!c || s.playing) return;
+    const song = s.songs.find((x) => x.id === c.id);
+    if (!song) return;
+    if (song.kind === 'pad') {
+      if (!s.pad || s.pad.id !== song.id) s.pad = { id: song.id, playing: false, startBeat: null };
+      this._padPlay();
+    } else {
+      this.send('/live/song/start_playing');
+    }
+    this._action(`Break over · ${song.title}`);
+  }
+
   // Display only: where Planning Center Services LIVE is. Never touches the transport.
   setPcoLive(v) {
     this.state.pcoLive = v;
@@ -1070,6 +1131,7 @@ class LiveBridge extends EventEmitter {
       s.pad = { id: next.id, playing: false, startBeat: null };
       this._updateCurrent();
       if (song.after === 'next') setTimeout(() => this._padPlay(), 250);
+      if (song.after === 'gap') this._startCountdown(next, song.gap);
       this._action(song.after === 'next' ? `Segue → ${next.title}` : `${song.title} ended · ready: ${next.title}`);
       return;
     }
@@ -1085,7 +1147,8 @@ class LiveBridge extends EventEmitter {
       this.send('/live/song/stop_playing');
       s.playing = false;
       if (next) setTimeout(() => this._jump([s.sections[next.sections[0]].cue]), 250);
-      this._action(next ? `${song.title} ended · ready: ${next.title}` : `${song.title} ended · end of set`);
+      if (next && song.after === 'gap') this._startCountdown(next, song.gap);
+      this._action(next ? `${song.title} ended · ${song.after === 'gap' && next ? `break, then ${next.title}` : `ready: ${next.title}`}` : `${song.title} ended · end of set`);
     }
   }
 
@@ -1335,6 +1398,10 @@ class LiveBridge extends EventEmitter {
     const sec = s.sections[cmd.index];
     const needsSection = ['jump', 'queue', 'loop'].includes(cmd.type);
     if (needsSection && !sec) throw new Error(`No section at index ${cmd.index}`);
+    if (s.countdown && ['play', 'continue', 'stop', 'jump', 'queue', 'loop', 'playSong', 'nextSong', 'restartNow', 'restartSong', 'cancelQueue', 'cancelCountdown'].includes(cmd.type)) {
+      this._cancelCountdown();
+      if (cmd.type === 'cancelCountdown' || cmd.type === 'cancelQueue') this._action('Break cancelled');
+    }
     if (needsSection && s.pad) this._padExit();
     const songIdx = (id) => {
       const i = s.songs.findIndex((x) => x.id === id);
@@ -1358,9 +1425,10 @@ class LiveBridge extends EventEmitter {
         if (s.pad && s.pad.playing) {
           this.padSettleUntil = Date.now() + 800;
           s.pad = { ...s.pad, playing: false, startBeat: null };
-          s.playing = false;
           this._padLeave();
         }
+        s.playing = false; // don't wait for Live's next status reply
+        this.stopSentAt = Date.now();
         this._action('Stop');
         break;
       case 'jump':
@@ -1374,6 +1442,8 @@ class LiveBridge extends EventEmitter {
         s.queued = { index: cmd.index, keepLoop: false, at: cmd.at === 'song' ? 'song' : 'section' };
         this._action(`Queued ${sec.label || sec.name}`);
         this._checkQueue();
+        break;
+      case 'cancelCountdown':
         break;
       case 'cancelQueue':
         s.queued = null;
@@ -1481,7 +1551,8 @@ class LiveBridge extends EventEmitter {
         this._editSetlist((list) => {
           const e = list[i];
           if (typeof cmd.skip === 'boolean') e.skip = cmd.skip;
-          if (cmd.after === 'stop' || cmd.after === 'next') e.after = cmd.after;
+          if (['stop', 'next', 'gap'].includes(cmd.after)) e.after = cmd.after;
+          if (cmd.gap !== undefined) e.gap = Math.min(600, Math.max(1, Math.round(Number(cmd.gap) || 10)));
         });
         break;
       }
@@ -2283,6 +2354,7 @@ ready.then(() => {
     if (el('[data-jump]')) { prefs.jump = el('[data-jump]').dataset.jump; return savePrefs(); }
     if (el('[data-opt]')) { const k = el('[data-opt]').dataset.opt; prefs[k] = !prefs[k]; listKey = ''; savePrefs(); return st && render(st); }
     if (el('#editOpt')) { setMenu(false); return setEditing(true); }
+    if (el('#pcoFollowOpt')) return st && send({ type: 'followPcoLive', on: !st.pcoFollow });
     if (el('#addPadBtn')) return send({ type: 'addPadSong', title: 'New song', after: st && st.songs[st.currentSong] ? st.songs[st.currentSong].id : undefined });
     if (el('[data-padel]')) {
       const b = el('[data-padel]');
@@ -2344,6 +2416,7 @@ ready.then(() => {
       if (pf === 'length') { const m = v.trim().match(/^(\d+)(?::(\d{1,2}))?$/); return send({ type: 'updatePadSong', id, length: m ? (m[2] === undefined ? Number(m[1]) * 60 : Number(m[1]) * 60 + Number(m[2])) : 0 }); }
       return send({ type: 'updatePadSong', id, [pf]: v });
     }
+    if (e.target.matches('[data-gap]')) return send({ type: 'updateSong', id, gap: Number(e.target.value) });
     if (e.target.matches('select')) send({ type: 'updateSong', id, after: e.target.value });
     if (e.target.matches('input')) send({ type: 'updateSong', id, skip: e.target.checked });
     if (e.target.matches('textarea')) send({ type: 'updateSong', id, notes: e.target.value });
@@ -2453,6 +2526,8 @@ ready.then(() => {
 
     renderPerformance(s, song, inSong, cur, inLoop);
     renderSetlist(s, song, inSong);
+    renderCountdown();
+    renderPcoLive();
   }
 
   function renderPerformance(s, song, inSong, cur, inLoop) {
@@ -2502,7 +2577,7 @@ ready.then(() => {
 
     const nx = inSong ? s.songs[s.nextSong] : null;
     $('next').innerHTML = !song ? '' : !inSong ? '<span class="l">Press play to start</span>'
-      : nx ? `<span class="l">Next</span>${planBetween(s, nx)}<b>${esc(nx.title)}</b><span class="h">${song.after === 'next' ? 'plays straight into it' : 'stops after this song'}</span>`
+      : nx ? `<span class="l">Next</span>${planBetween(s, nx)}<b>${esc(nx.title)}</b><span class="h">${song.after === 'next' ? 'plays straight into it' : song.after === 'gap' ? `${song.gap}s break, then it starts` : 'stops after this song'}</span>`
       : '<span class="l">Last song</span>';
   }
 
@@ -2511,12 +2586,12 @@ ready.then(() => {
     $('setName').textContent = s.activeSetlist || 'Setlist';
     $('setSummary').textContent = s.songs.length ? `${playable.length} songs · ${clock(playable.reduce((a, x) => a + dur(x), 0))}${s.plan ? ' · from Planning Center' : ''}` : '';
     const isOpen = (x, i) => !editing && (opened.has(x.id) || (prefs.expand && i === s.currentSong));
-    const key = JSON.stringify([editing, prefs.expand, [...opened], s.currentSong, Math.round(s.tempo), s.plan, s.songs.map((x) => [x.id, x.notes, x.skip, x.after, x.sections, x.key])]);
+    const key = JSON.stringify([editing, prefs.expand, [...opened], s.currentSong, Math.round(s.tempo), s.plan, s.songs.map((x) => [x.id, x.notes, x.skip, x.after, x.gap, x.sections, x.key])]);
     // Planning Center items that aren't songs (and plan songs missing from Live),
     // shown above the song they come before. Hidden while editing.
     const extras = (before) => (!s.plan || editing ? '' : [
-      ...s.plan.dividers.filter((d) => d.before === before).map((d) => `<li class="divider ${d.type === 'header' ? 'header' : ''}"><b>${esc(d.title)}</b>${d.length ? `<span class="d">${clock(d.length)}</span>` : ''}</li>`),
-      ...s.plan.missing.filter((d) => d.before === before).map((d) => `<li class="divider missing"><b>${esc(d.title)}</b><span>not in your Live set</span></li>`),
+      ...s.plan.dividers.filter((d) => d.before === before).map((d) => `<li class="divider ${d.type === 'header' ? 'header' : ''}" data-title="${esc(d.title)}"><b>${esc(d.title)}</b>${d.length ? `<span class="d">${clock(d.length)}</span>` : ''}</li>`),
+      ...s.plan.missing.filter((d) => d.before === before).map((d) => `<li class="divider missing" data-title="${esc(d.title)}"><b>${esc(d.title)}</b><span>not in your Live set</span></li>`),
     ].join(''));
     if (key !== listKey && !drag) {
       listKey = key;
@@ -2538,7 +2613,7 @@ ready.then(() => {
             </div>` : '';
             return `<li class="song${x.skip ? ' skip' : ''}" data-id="${esc(x.id)}">${head}<div class="ed">${padEd}<div class="r">
               <button data-ed="up" ${i ? '' : 'disabled'} aria-label="Move up">↑</button><button data-ed="down" ${i < s.songs.length - 1 ? '' : 'disabled'} aria-label="Move down">↓</button>
-              <select aria-label="At the end"><option value="stop"${x.after === 'stop' ? ' selected' : ''}>Stop at the end</option><option value="next"${x.after === 'next' ? ' selected' : ''}>Play into next song</option></select>
+              <select aria-label="At the end"><option value="stop"${x.after === 'stop' ? ' selected' : ''}>Stop at the end</option><option value="next"${x.after === 'next' ? ' selected' : ''}>Play into next song</option><option value="gap"${x.after === 'gap' ? ' selected' : ''}>Break, then next song</option></select>${x.after === 'gap' ? `<label class="gapl"><input data-gap type="number" inputmode="numeric" min="1" max="600" value="${x.gap}" aria-label="Break length in seconds"> sec</label>` : ''}
               <label><input type="checkbox"${x.skip ? ' checked' : ''}> Skip</label>${isPad(x) ? '<button class="danger" data-padel>Delete</button>' : ''}</div>
               <textarea placeholder="Notes for the stage" aria-label="Notes">${esc(x.notes)}</textarea></div></li>`;
           }
@@ -2603,7 +2678,50 @@ ready.then(() => {
     for (let i = from; i < s.songs.length; i++) if (!s.songs[i].skip && i >= 0) left += dur(s.songs[i]);
     return left;
   }
+  // A break between songs: big countdown on stage and a chip to cancel it.
+  function renderCountdown() {
+    const s = st;
+    if (!s) return;
+    const c = s.countdown;
+    const left = c ? Math.max(0, Math.ceil((c.at - (Date.now() + clockOffset)) / 1000)) : 0;
+    const song = s.songs[s.currentSong];
+    if (c && song && song.id === c.id) {
+      $('secName').textContent = `Starts in ${clock(left)}`;
+      $('secName').classList.add('count');
+    } else $('secName').classList.remove('count');
+    if (c) {
+      $('chip').hidden = false;
+      $('chipText').textContent = `${c.title} in ${clock(left)}`;
+    }
+  }
+
+  // Where Planning Center LIVE is (display only).
+  function renderPcoLive() {
+    const s = st, el = $('pcoLive');
+    const p = s && s.pcoLive;
+    const show = !!(s && s.pcoFollow && s.plan && p && p.status !== 'off');
+    el.hidden = !show;
+    $('pcoFollowOpt').setAttribute('aria-checked', String(!!(s && s.pcoFollow)));
+    document.querySelectorAll('#songs > li').forEach((li) => li.classList.remove('pco'));
+    if (!show) return;
+    const kind = (t) => ({ song: 'Song', header: 'Section', media: 'Media' }[t] || 'Item');
+    el.className = `pcolive${p.status === 'not-live' || p.status === 'waiting' ? ' idle' : ''}${p.status === 'error' ? ' err' : ''}`;
+    if (p.status === 'not-live' || p.status === 'waiting' || (!p.current && p.status !== 'error')) {
+      el.innerHTML = '<span class="lbl"><i></i>PCO Live</span><span class="msg">Not started in Planning Center yet</span>';
+    } else {
+      el.innerHTML = `<span class="lbl"><i></i>PCO Live</span>${p.current ? `<span class="cur">${esc(p.current.title)}<span class="kind">${kind(p.current.type)}</span></span>` : ''}${p.next ? `<span class="nxt">Next: <b>${esc(p.next.title)}</b></span>` : '<span class="nxt">Last item</span>'}${p.status === 'error' ? `<span class="msg">Can’t check Planning Center right now${p.error ? ` (${esc(p.error)})` : ''}</span>` : ''}`;
+    }
+    // Highlight it in the setlist: the matching song, or the divider with that name.
+    const c = p.current;
+    if (!c) return;
+    document.querySelectorAll('#songs > li').forEach((li) => {
+      const hit = li.classList.contains('song') ? !!c.liveId && li.dataset.id === c.liveId : !c.liveId && li.dataset.title === c.title;
+      li.classList.toggle('pco', hit);
+    });
+  }
+
   function renderClock() {
+    renderCountdown();
     const now = new Date(Date.now() + clockOffset);
     $('nowClock').textContent = hhmm(now);
     if (!st) return;

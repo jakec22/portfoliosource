@@ -12,7 +12,11 @@
 // The setlist document ({ songs: [{ id, notes, skip, after }] }) sets the play
 // order and per-song options. Songs Live has but the document doesn't are appended.
 
-const DEFAULTS = { notes: '', skip: false, after: 'stop' }; // after: 'stop' | 'next'
+// after: 'stop' (full stop, press Play) | 'next' (straight into the next song)
+//        | 'gap' (stop, then the next song starts by itself after `gap` seconds)
+const DEFAULTS = { notes: '', skip: false, after: 'stop', gap: 10 };
+const AFTER = ['stop', 'next', 'gap'];
+const cleanGap = (v) => (Number.isFinite(Number(v)) && v !== null && v !== '' ? Math.min(600, Math.max(1, Math.round(Number(v)))) : 10);
 // The empty spot in the arrangement where click & pad songs play. Not a song.
 const CLICK_AREA = /^\s*click\s*(&|and|\+)?\s*pads?\s*$/i;
 const LEAD_IN = /^(count[\s-]*(in|off)?|click|pre[\s-]*roll|lead[\s-]*in|cue|metronome|intro click)$/i;
@@ -155,7 +159,7 @@ function cleanSetlist(x) {
   const out = {
     name: String(x.name || 'Setlist').slice(0, 60),
     targetEnd: /^\d{2}:\d{2}$/.test(x.targetEnd || '') ? x.targetEnd : null,
-    songs: (x.songs || []).filter((e) => e && typeof e.id === 'string').map((e) => ({ id: e.id, skip: !!e.skip, after: e.after === 'next' ? 'next' : 'stop' })),
+    songs: (x.songs || []).filter((e) => e && typeof e.id === 'string').map((e) => ({ id: e.id, skip: !!e.skip, after: AFTER.includes(e.after) ? e.after : 'stop', gap: cleanGap(e.gap) })),
   };
   const p = x.plan;
   if (p && typeof p === 'object') {
@@ -190,7 +194,7 @@ function orderSongs(songs, doc) {
     const s = byId.get(e.id);
     if (!s || used.has(e.id)) continue;
     used.add(e.id);
-    out.push(withNotes(s, { skip: e.skip, after: e.after }));
+    out.push(withNotes(s, { skip: e.skip, after: e.after, gap: e.gap }));
   }
   for (const s of songs) if (!used.has(s.id)) out.push(withNotes(s, {}));
   for (const s of pads) if (!used.has(s.id)) out.push(withNotes(s, { skip: true }));
@@ -207,7 +211,7 @@ function editSetlist(doc, ordered, fn) {
   const list = activeSetlist(doc);
   const ids = new Set(ordered.map((s) => s.id));
   const missing = list.songs.filter((e) => !ids.has(e.id));
-  const entries = ordered.map((s) => ({ id: s.id, skip: s.skip, after: s.after }));
+  const entries = ordered.map((s) => ({ id: s.id, skip: s.skip, after: s.after, gap: s.gap }));
   fn(entries);
   return { ...doc, setlists: doc.setlists.map((x) => (x === list ? { ...x, songs: [...entries, ...missing] } : x)) };
 }
