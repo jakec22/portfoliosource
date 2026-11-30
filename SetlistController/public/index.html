@@ -79,6 +79,10 @@
   .fader .lvl { position: absolute; left: 0; right: 0; bottom: 0; border-radius: 0; background: var(--tc, var(--accent)); opacity: 0.55; }
   .fader .unity { position: absolute; left: -12px; right: -12px; height: 1px; background: var(--faint); bottom: 85%; }
   .fader .unity::after { content: '0'; position: absolute; left: -10px; top: -7px; font-size: 10px; color: var(--faint); }
+  /* Level meter beside the fader: colour by height (sage, amber near the top, red at the top) */
+  .fader .meter { position: absolute; left: calc(50% + 16px); top: 12px; bottom: 12px; width: 6px; background: var(--bg); overflow: hidden; }
+  .fader .meter .mfill { position: absolute; inset: 0; background: linear-gradient(to top, var(--accent) 0 72%, var(--queue) 72% 90%, var(--stop) 90% 100%); clip-path: inset(100% 0 0 0); }
+  .fader .meter .mpeak { position: absolute; left: 0; right: 0; height: 2px; bottom: 0; background: var(--text); opacity: 0; }
   .fader .cap { position: absolute; left: 50%; width: 44px; height: 22px; margin-left: -22px; margin-bottom: -11px; border-radius: 0; background: #e6e8eb; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5); bottom: 50%; }
   .fader .cap::after { content: ''; position: absolute; left: 6px; right: 6px; top: 50%; height: 2px; margin-top: -1px; background: #2a2e35; }
   .fader.moving .cap { background: #fff; }
@@ -521,9 +525,10 @@
       return fetch(`/api/pco/${route}${qs ? `?${qs}` : ''}`, method === 'POST' ? { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) } : {})
         .then((r) => r.json()).then((r) => { if (!r.ok) throw new Error(r.error); return r.data; });
     },
-    subscribe(onState, onError) {
+    subscribe(onState, onError, onMeters) {
       const es = new EventSource('/events');
       es.onmessage = (e) => onState(JSON.parse(e.data));
+      if (onMeters) es.addEventListener('meters', (e) => onMeters(JSON.parse(e.data)));
       es.onerror = onError;
     },
   };
@@ -1157,7 +1162,7 @@
         return `<div class="strip" data-t="${t.index}" style="${c ? `--tc:${c};--tcText:${darkText(c) ? '#111' : '#fff'}` : ''}">
           <div class="pan" data-pan tabindex="0" role="slider" aria-label="Pan ${esc(t.name)}" aria-valuemin="-50" aria-valuemax="50"><div class="panbar"></div><span class="val">C</span></div>
           <div class="ms"><button class="m" data-mute aria-pressed="false" aria-label="Mute ${esc(t.name)}">M</button><button class="s" data-solo aria-pressed="false" aria-label="Solo ${esc(t.name)}">S</button></div>
-          <div class="fader" data-fader tabindex="0" role="slider" aria-label="Volume ${esc(t.name)}" aria-valuemin="0" aria-valuemax="100"><div class="rail"><div class="lvl"></div><div class="unity"></div></div><div class="cap"></div></div>
+          <div class="fader" data-fader tabindex="0" role="slider" aria-label="Volume ${esc(t.name)}" aria-valuemin="0" aria-valuemax="100"><div class="rail"><div class="lvl"></div><div class="unity"></div></div><div class="meter" aria-hidden="true"><i class="mfill"></i><i class="mpeak"></i></div><div class="cap"></div></div>
           <div class="nm" title="${esc(t.name)}">${esc(t.name)}</div>
         </div>`;
       }).join('') : '<div class="mixempty">No tracks yet. Waiting for Live…</div>';
@@ -1182,6 +1187,31 @@
       el.classList.toggle('dim', anySolo && !t.solo);
     }
   }
+
+  // Level meters: readings arrive ~10×/s; drawn on animation frames with a
+  // short fall and a peak line that holds for a second, then drops.
+  let meterIn = [];
+  const meterShow = []; // { v, peak, peakAt }
+  function onMeters(levels) { meterIn = levels; }
+  function meterLoop() {
+    requestAnimationFrame(meterLoop);
+    if (prefs.view !== 'mixer') return;
+    const now = performance.now();
+    for (const el of $('strips').querySelectorAll('.strip')) {
+      const i = Number(el.dataset.t);
+      const target = meterIn[i] || 0;
+      const m = meterShow[i] || (meterShow[i] = { v: 0, peak: 0, peakAt: 0 });
+      m.v = target >= m.v ? target : Math.max(target, m.v - 0.025); // rise at once, fall smoothly
+      if (m.v >= m.peak || now - m.peakAt > 1000) { if (m.v >= m.peak) { m.peak = m.v; m.peakAt = now; } else m.peak = Math.max(m.v, m.peak - 0.02); }
+      const fill = el.querySelector('.mfill'), pk = el.querySelector('.mpeak');
+      if (!fill) continue;
+      fill.style.clipPath = `inset(${(1 - m.v) * 100}% 0 0 0)`;
+      pk.style.bottom = `calc(${m.peak * 100}% - 1px)`;
+      pk.style.opacity = m.peak > 0.01 ? '1' : '0';
+      pk.style.background = m.peak >= 0.9 ? 'var(--stop)' : 'var(--text)';
+    }
+  }
+  requestAnimationFrame(meterLoop);
 
   // Throttled sending while dragging; always sends the last value.
   const lastSent = {};
@@ -1271,7 +1301,7 @@
   setInterval(() => { if (prefs.view === 'mixer' && !document.hidden && st) send({ type: 'mixerOpen' }); }, 2000);
 
   applyPrefs();
-  transport.subscribe(render, () => { $('dot').classList.remove('on'); $('dot').title = 'Bridge offline, retrying…'; });
+  transport.subscribe(render, () => { $('dot').classList.remove('on'); $('dot').title = 'Bridge offline, retrying…'; }, onMeters);
 </script>
 </body>
 </html>

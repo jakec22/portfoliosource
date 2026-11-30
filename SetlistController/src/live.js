@@ -46,6 +46,7 @@ class LiveBridge extends EventEmitter {
     this.padSettleUntil = 0; // ignore transport flicker while starting a click & pad song
     this.mixHold = {}; // 'track:prop' -> ms; ignore Live's echo while a fader is being moved
     this.mixerOpenUntil = 0; // someone has the Mixer tab open: check more often
+    this.meters = []; // track index -> output level 0–1 (Live's meter scale), sent as 'meters' events
     this.state = {
       connected: false,
       playing: false,
@@ -116,6 +117,16 @@ class LiveBridge extends EventEmitter {
           if (this.state.padRig.clickTrack !== null) this.send('/live/track/get/clips/name', [this.state.padRig.clickTrack]);
         });
         every(1000, () => this.send(GET('metronome')));
+        // Level meters: only while the Mixer is open. Ask for every track's level,
+        // then send out the last readings (one small 'meters' event, not the whole state).
+        every(100, () => {
+          if (Date.now() >= this.mixerOpenUntil) {
+            if (this.meters.some((v) => v > 0)) { this.meters = this.meters.map(() => 0); this.emit('meters', this.meters); }
+            return;
+          }
+          for (const t of this.state.mixer.tracks) this.send('/live/track/get/output_meter_level', [t.index]);
+          this.emit('meters', this.meters.slice(0, this.state.mixer.tracks.length));
+        });
         let mixTick = 0;
         every(1000, () => {
           // Every second while the Mixer tab is open, otherwise every 10 s.
@@ -209,6 +220,9 @@ class LiveBridge extends EventEmitter {
         }
         break;
       }
+      case '/live/track/get/output_meter_level':
+        if (typeof args[0] === 'number') this.meters[args[0]] = Math.max(0, Math.min(1, Number(args[1]) || 0));
+        return; // no state change: sent separately as 'meters'
       case '/live/track/get/volume':
       case '/live/track/get/panning':
       case '/live/track/get/mute':

@@ -61,6 +61,27 @@ test('mixer', async (t) => {
     assert.throws(() => bridge.command({ type: 'setTrack', track: 99, mute: true }), /No track 99/);
   });
 
+  await t.test('level meters: only while the Mixer is open; follow playback and mute', async () => {
+    const got = [];
+    bridge.on('meters', (m) => got.push(m.slice()));
+    await wait(400);
+    assert.ok(got.length === 0 || got.every((m) => m.every((v) => !v)), 'nothing while the Mixer is closed');
+    bridge.command({ type: 'setTrack', track: 2, mute: false });
+    bridge.command({ type: 'setTrack', track: 8, solo: false }); // an earlier test left BGVs soloed
+    bridge.command({ type: 'play' });
+    await until(() => s.playing);
+    bridge.command({ type: 'mixerOpen' });
+    await until(() => got.length && got[got.length - 1][2] > 0, 3000);
+    const last = got[got.length - 1];
+    assert.strictEqual(last.length, tracks().length, 'one level per track');
+    assert.strictEqual(last[7], 0, 'the muted Vocals track reads 0');
+    bridge.command({ type: 'setTrack', track: 3, solo: true });
+    await until(() => { const m = got[got.length - 1]; return m[3] > 0 && m[2] === 0; }, 3000); // soloing Bass silences the rest
+    bridge.command({ type: 'setTrack', track: 3, solo: false });
+    bridge.command({ type: 'stop' });
+    await until(() => got[got.length - 1].every((v) => !v), 3000);
+  });
+
   await t.test('a renamed or added track updates the strips', async () => {
     live.song.tracks.push({ name: 'Choir', clips: [], volume: 0.85, panning: 0, mute: 0, solo: 0, color: 0x777777 });
     await until(() => tracks().length === 11 && tracks()[10].volume !== null, 4000);

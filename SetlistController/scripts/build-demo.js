@@ -95,7 +95,8 @@ ready.then(() => require('./pco-live').createPcoLiveFollower({ client: pcoClient
 window.SETLIST_TRANSPORT = {
   pco: (method, route, query, body) => ready.then(() => pcoHandle(method, route, query || {}, body || {})),
   send: (cmd) => ready.then(() => { try { bridge.command(cmd); return { ok: true }; } catch (e) { return { ok: false, error: e.message }; } }),
-  subscribe(onState) {
+  subscribe(onState, onError, onMeters) {
+    if (onMeters) bridge.on('meters', (m) => onMeters(m.slice()));
     let queued = false;
     bridge.on('state', () => {
       if (queued) return;

@@ -70,6 +70,11 @@ bridge.on('state', () => {
   }, 40);
 });
 bridge.on('error', (err) => console.error('OSC error:', err.message));
+// Level meters go out as their own small event, about 10 times a second.
+bridge.on('meters', (levels) => {
+  const data = `event: meters\ndata: ${JSON.stringify(levels.map((v) => Math.round((v || 0) * 1000) / 1000))}\n\n`;
+  for (const res of clients) res.write(data);
+});
 bridge.on('problem', (text) => console.error(`Problem: ${text}`));
 
 const server = http.createServer((req, res) => {

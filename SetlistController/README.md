@@ -99,14 +99,14 @@ The gear menu shows a ✓ or ✗ for the locator, the Click track (with the mete
 The **Mixer** tab, next to Setlist and Performance, shows a channel strip for every track in your Live set:
 - **Pan** at the top, shown the way Live shows it: `C`, `25L`, `50R`
 - **M** (mute) and **S** (solo). When anything is soloed, the other strips dim and a **Clear solo** button appears.
-- A tall **volume fader** with a mark at 0 dB
+- A tall **volume fader** with a mark at 0 dB, and a **level meter** beside it. The meter is sage in the normal range, amber near the top and red at the very top. A peak line holds for a second, then falls.
 - The **track name** at the bottom, in the track's colour from Live
 
 Faders and pan move relative to where you touch, so a tap never makes them jump. **Double-tap** a fader to return it to 0 dB, or the pan to centre. On a laptop, click a fader or pan and use the arrow keys (Shift for bigger steps, Home to reset).
 
 **Lock** (top right of the Mixer) stops the mixer responding to touches, so a stray hand on stage can't move anything.
 
-Changes go to Live straight away. Changes made in Live show up in the Mixer within about a second: Live reports them as they happen, and the app also checks every track once a second while the Mixer is open (every 10 seconds otherwise). Faders show position, not dB, because AbletonOSC reports the fader position rather than Live's dB reading.
+Changes go to Live straight away. Changes made in Live show up in the Mixer within about a second: Live reports them as they happen, and the app also checks every track once a second while the Mixer is open (every 10 seconds otherwise). Faders show position, not dB, because AbletonOSC reports the fader position rather than Live's dB reading. Meters use Live's own meter scale (0 to 1), read about 10 times a second, and only while someone has the Mixer open. Levels are sent separately from everything else, so phones on Wi-Fi aren't sent the whole app state ten times a second.
 
 ### On stage
 

@@ -74,6 +74,10 @@
   .fader .lvl { position: absolute; left: 0; right: 0; bottom: 0; border-radius: 0; background: var(--tc, var(--accent)); opacity: 0.55; }
   .fader .unity { position: absolute; left: -12px; right: -12px; height: 1px; background: var(--faint); bottom: 85%; }
   .fader .unity::after { content: '0'; position: absolute; left: -10px; top: -7px; font-size: 10px; color: var(--faint); }
+  /* Level meter beside the fader: colour by height (sage, amber near the top, red at the top) */
+  .fader .meter { position: absolute; left: calc(50% + 16px); top: 12px; bottom: 12px; width: 6px; background: var(--bg); overflow: hidden; }
+  .fader .meter .mfill { position: absolute; inset: 0; background: linear-gradient(to top, var(--accent) 0 72%, var(--queue) 72% 90%, var(--stop) 90% 100%); clip-path: inset(100% 0 0 0); }
+  .fader .meter .mpeak { position: absolute; left: 0; right: 0; height: 2px; bottom: 0; background: var(--text); opacity: 0; }
   .fader .cap { position: absolute; left: 50%; width: 44px; height: 22px; margin-left: -22px; margin-bottom: -11px; border-radius: 0; background: #e6e8eb; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5); bottom: 50%; }
   .fader .cap::after { content: ''; position: absolute; left: 6px; right: 6px; top: 50%; height: 2px; margin-top: -1px; background: #2a2e35; }
   .fader.moving .cap { background: #fff; }
@@ -904,6 +908,7 @@ class LiveBridge extends EventEmitter {
     this.padSettleUntil = 0; // ignore transport flicker while starting a click & pad song
     this.mixHold = {}; // 'track:prop' -> ms; ignore Live's echo while a fader is being moved
     this.mixerOpenUntil = 0; // someone has the Mixer tab open: check more often
+    this.meters = []; // track index -> output level 0–1 (Live's meter scale), sent as 'meters' events
     this.state = {
       connected: false,
       playing: false,
@@ -974,6 +979,16 @@ class LiveBridge extends EventEmitter {
           if (this.state.padRig.clickTrack !== null) this.send('/live/track/get/clips/name', [this.state.padRig.clickTrack]);
         });
         every(1000, () => this.send(GET('metronome')));
+        // Level meters: only while the Mixer is open. Ask for every track's level,
+        // then send out the last readings (one small 'meters' event, not the whole state).
+        every(100, () => {
+          if (Date.now() >= this.mixerOpenUntil) {
+            if (this.meters.some((v) => v > 0)) { this.meters = this.meters.map(() => 0); this.emit('meters', this.meters); }
+            return;
+          }
+          for (const t of this.state.mixer.tracks) this.send('/live/track/get/output_meter_level', [t.index]);
+          this.emit('meters', this.meters.slice(0, this.state.mixer.tracks.length));
+        });
         let mixTick = 0;
         every(1000, () => {
           // Every second while the Mixer tab is open, otherwise every 10 s.
@@ -1067,6 +1082,9 @@ class LiveBridge extends EventEmitter {
         }
         break;
       }
+      case '/live/track/get/output_meter_level':
+        if (typeof args[0] === 'number') this.meters[args[0]] = Math.max(0, Math.min(1, Number(args[1]) || 0));
+        return; // no state change: sent separately as 'meters'
       case '/live/track/get/volume':
       case '/live/track/get/panning':
       case '/live/track/get/mute':
@@ -2340,6 +2358,17 @@ function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 
     cue_points: () => song.cues.flatMap(([n, t]) => [n, osc.f(t)]),
   };
 
+  // A believable output level: moving while playing, silent when stopped, muted,
+  // or not soloed while something else is; follows the fader.
+  function meterOf(i) {
+    const t = song.tracks[i];
+    const anySolo = song.tracks.some((x) => x.solo);
+    if (!song.playing || t.mute || (anySolo && !t.solo)) return 0;
+    const beat = song.time % 1;
+    const pulse = t.name === 'Click' ? Math.max(0, 1 - beat * 6) : 0.6 + 0.25 * Math.sin(song.time * 2.1 + i) + 0.1 * Math.sin(song.time * 13.7 + i * 3);
+    return Math.max(0, Math.min(1, pulse * 0.85 * Math.pow(t.volume / 0.85, 2)));
+  }
+
   // Change a track's mixer value (as if done in Live) and tell any listener.
   function setTrack(i, prop, v) {
     const t = song.tracks[i];
@@ -2361,6 +2390,11 @@ function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 
       const v = args[0];
       if (address === '/live/test') { reply('/live/test', ['ok']); continue; }
       // Track mixer: get / set / start_listen for volume, panning, mute, solo (+ get color)
+      if (address === '/live/track/get/output_meter_level') {
+        const t = song.tracks[args[0]];
+        if (t) reply(address, [args[0], osc.f(meterOf(args[0]))]);
+        continue;
+      }
       const tm = address.match(/^\/live\/track\/(get|set|start_listen)\/(volume|panning|mute|solo|color)$/);
       if (tm) {
         const [, verb, prop] = tm;
@@ -2481,7 +2515,8 @@ ready.then(() => require('./pco-live').createPcoLiveFollower({ client: pcoClient
 window.SETLIST_TRANSPORT = {
   pco: (method, route, query, body) => ready.then(() => pcoHandle(method, route, query || {}, body || {})),
   send: (cmd) => ready.then(() => { try { bridge.command(cmd); return { ok: true }; } catch (e) { return { ok: false, error: e.message }; } }),
-  subscribe(onState) {
+  subscribe(onState, onError, onMeters) {
+    if (onMeters) bridge.on('meters', (m) => onMeters(m.slice()));
     let queued = false;
     bridge.on('state', () => {
       if (queued) return;
@@ -2521,9 +2556,10 @@ ready.then(() => {
       return fetch(`/api/pco/${route}${qs ? `?${qs}` : ''}`, method === 'POST' ? { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) } : {})
         .then((r) => r.json()).then((r) => { if (!r.ok) throw new Error(r.error); return r.data; });
     },
-    subscribe(onState, onError) {
+    subscribe(onState, onError, onMeters) {
       const es = new EventSource('/events');
       es.onmessage = (e) => onState(JSON.parse(e.data));
+      if (onMeters) es.addEventListener('meters', (e) => onMeters(JSON.parse(e.data)));
       es.onerror = onError;
     },
   };
@@ -3157,7 +3193,7 @@ ready.then(() => {
         return `<div class="strip" data-t="${t.index}" style="${c ? `--tc:${c};--tcText:${darkText(c) ? '#111' : '#fff'}` : ''}">
           <div class="pan" data-pan tabindex="0" role="slider" aria-label="Pan ${esc(t.name)}" aria-valuemin="-50" aria-valuemax="50"><div class="panbar"></div><span class="val">C</span></div>
           <div class="ms"><button class="m" data-mute aria-pressed="false" aria-label="Mute ${esc(t.name)}">M</button><button class="s" data-solo aria-pressed="false" aria-label="Solo ${esc(t.name)}">S</button></div>
-          <div class="fader" data-fader tabindex="0" role="slider" aria-label="Volume ${esc(t.name)}" aria-valuemin="0" aria-valuemax="100"><div class="rail"><div class="lvl"></div><div class="unity"></div></div><div class="cap"></div></div>
+          <div class="fader" data-fader tabindex="0" role="slider" aria-label="Volume ${esc(t.name)}" aria-valuemin="0" aria-valuemax="100"><div class="rail"><div class="lvl"></div><div class="unity"></div></div><div class="meter" aria-hidden="true"><i class="mfill"></i><i class="mpeak"></i></div><div class="cap"></div></div>
           <div class="nm" title="${esc(t.name)}">${esc(t.name)}</div>
         </div>`;
       }).join('') : '<div class="mixempty">No tracks yet. Waiting for Live…</div>';
@@ -3182,6 +3218,31 @@ ready.then(() => {
       el.classList.toggle('dim', anySolo && !t.solo);
     }
   }
+
+  // Level meters: readings arrive ~10×/s; drawn on animation frames with a
+  // short fall and a peak line that holds for a second, then drops.
+  let meterIn = [];
+  const meterShow = []; // { v, peak, peakAt }
+  function onMeters(levels) { meterIn = levels; }
+  function meterLoop() {
+    requestAnimationFrame(meterLoop);
+    if (prefs.view !== 'mixer') return;
+    const now = performance.now();
+    for (const el of $('strips').querySelectorAll('.strip')) {
+      const i = Number(el.dataset.t);
+      const target = meterIn[i] || 0;
+      const m = meterShow[i] || (meterShow[i] = { v: 0, peak: 0, peakAt: 0 });
+      m.v = target >= m.v ? target : Math.max(target, m.v - 0.025); // rise at once, fall smoothly
+      if (m.v >= m.peak || now - m.peakAt > 1000) { if (m.v >= m.peak) { m.peak = m.v; m.peakAt = now; } else m.peak = Math.max(m.v, m.peak - 0.02); }
+      const fill = el.querySelector('.mfill'), pk = el.querySelector('.mpeak');
+      if (!fill) continue;
+      fill.style.clipPath = `inset(${(1 - m.v) * 100}% 0 0 0)`;
+      pk.style.bottom = `calc(${m.peak * 100}% - 1px)`;
+      pk.style.opacity = m.peak > 0.01 ? '1' : '0';
+      pk.style.background = m.peak >= 0.9 ? 'var(--stop)' : 'var(--text)';
+    }
+  }
+  requestAnimationFrame(meterLoop);
 
   // Throttled sending while dragging; always sends the last value.
   const lastSent = {};
@@ -3271,6 +3332,6 @@ ready.then(() => {
   setInterval(() => { if (prefs.view === 'mixer' && !document.hidden && st) send({ type: 'mixerOpen' }); }, 2000);
 
   applyPrefs();
-  transport.subscribe(render, () => { $('dot').classList.remove('on'); $('dot').title = 'Bridge offline, retrying…'; });
+  transport.subscribe(render, () => { $('dot').classList.remove('on'); $('dot').title = 'Bridge offline, retrying…'; }, onMeters);
 }
 </script>

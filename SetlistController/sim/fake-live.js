@@ -94,6 +94,17 @@ function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 
     cue_points: () => song.cues.flatMap(([n, t]) => [n, osc.f(t)]),
   };
 
+  // A believable output level: moving while playing, silent when stopped, muted,
+  // or not soloed while something else is; follows the fader.
+  function meterOf(i) {
+    const t = song.tracks[i];
+    const anySolo = song.tracks.some((x) => x.solo);
+    if (!song.playing || t.mute || (anySolo && !t.solo)) return 0;
+    const beat = song.time % 1;
+    const pulse = t.name === 'Click' ? Math.max(0, 1 - beat * 6) : 0.6 + 0.25 * Math.sin(song.time * 2.1 + i) + 0.1 * Math.sin(song.time * 13.7 + i * 3);
+    return Math.max(0, Math.min(1, pulse * 0.85 * Math.pow(t.volume / 0.85, 2)));
+  }
+
   // Change a track's mixer value (as if done in Live) and tell any listener.
   function setTrack(i, prop, v) {
     const t = song.tracks[i];
@@ -115,6 +126,11 @@ function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 
       const v = args[0];
       if (address === '/live/test') { reply('/live/test', ['ok']); continue; }
       // Track mixer: get / set / start_listen for volume, panning, mute, solo (+ get color)
+      if (address === '/live/track/get/output_meter_level') {
+        const t = song.tracks[args[0]];
+        if (t) reply(address, [args[0], osc.f(meterOf(args[0]))]);
+        continue;
+      }
       const tm = address.match(/^\/live\/track\/(get|set|start_listen)\/(volume|panning|mute|solo|color)$/);
       if (tm) {
         const [, verb, prop] = tm;
