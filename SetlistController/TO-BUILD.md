@@ -68,8 +68,7 @@ The app already launches pads. This is the Live-side build.
   - [ ] "New click & pad song" creates one with the plan's key, BPM and meter
 - [ ] **[check]** The setlist that's created:
   - [ ] songs in plan order, other Live songs skipped
-  - [ ] dividers in the right places
-  - [ ] missing songs shown in orange
+  - [ ] missing songs listed in the orange line under the setlist name
   - [ ] key and notes on stage
 - [ ] **[check]** Change the plan in Planning Center → **Update from Planning Center** rebuilds the setlist and keeps its must-end-by time.
 - [ ] **[code]** Fixes for anything your account returns differently from the sample data.
@@ -83,7 +82,7 @@ Decided: PCO Live **only displays**. It never advances, queues or stops anything
 - [x] **[code]** "Follow PCO Live" on/off switch in the gear menu. When Planning Center can't be reached, the strip keeps the last position and says so.
 - [x] **[code]** Tests: breaks and songs, matching, not live yet, errors, no effect on a playing or stopped song, GET-only.
 - [ ] **[check]** With a real plan: start Services LIVE in Planning Center and step through it. The strip should follow within about 3 seconds. The LIVE endpoint path comes from community projects, so if the strip says "Can't check Planning Center", send the message.
-- [ ] **[check]** Songs in the plan are marked on the right setlist row. Breaks and headers are marked on the right divider.
+- [ ] **[check]** When PCO Live is on a song, the right setlist row is marked. On breaks, only the strip at the top changes.
 
 ## 5. Transitions between songs
 
@@ -127,6 +126,6 @@ Decided: PCO Live **only displays**. It never advances, queues or stops anything
 - Setlist and Performance views, transport, jump modes, queue, loop, restart
 - Songs from locator names (count-in aware), drag to reorder, multiple setlists, notes
 - Beat flash, jump to song search, set timer and must-end-by
-- Planning Center import (read-only), dividers, keys and notes
+- Planning Center import (read-only), keys and notes
 - Click & pad songs through Live (Click track or metronome, Pads track, Click & Pad locator)
 - `npm run probe` and `npm test`

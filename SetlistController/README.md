@@ -60,10 +60,9 @@ Load a Planning Center Services plan as a setlist. This is **read-only**: the ap
 - Fix any wrong match with the dropdown, or choose "Not in my Live set". Matches you set by hand are remembered, so next week's plan links those songs automatically.
 - **Create setlist** makes a setlist named after the plan:
   - Plan songs come first, in plan order. Live songs that aren't in the plan are added at the end, skipped.
-  - Non-song items (headers, welcome, announcements, sermon) show as dividers above the song they come before.
-  - Plan songs that aren't in your Live set show in orange.
+  - Only songs appear in the setlist; non-song plan items (welcome, announcements, sermon) are left out.
+  - Plan songs that aren't in your Live set are listed in one orange line under the setlist name ("Not in this Live set: …").
   - Each song's key and plan notes show in the setlist and on stage.
-  - The Performance view's "Next" line mentions items such as "Announcements →".
 - If the plan changes, open the setlist menu and choose **Update from Planning Center**. That setlist is rebuilt from the current plan and keeps its must-end-by time.
 
 To try it without a token, run `PCO_FAKE=1 npm start`, which uses built-in sample plans.
@@ -81,7 +80,7 @@ Each setlist can have its own Live set, copied from a **master Live set**: your 
 1. In the setlist menu, under **Live set for this setlist**, paste the master's full path on the Mac. In Finder, right-click the `.als`, hold Option, and choose "Copy … as Pathname". You only do this once.
 2. **Create a Live set for this setlist** copies the master into the **same Live project folder** and names it after the setlist, for example `December 6, 2026 · Light in the Harbor.als`. Keeping it in the same folder means the pad and click samples the master uses are still found. It never overwrites a file; a repeat name gets " (2)".
 3. **Open in Live** opens it on the Mac. Live asks whether to save the set that's open now, and the app reconnects to the new set by itself. **Show in Finder** shows the file.
-4. Drag each song's stems in from Live's Browser, with their locators (`Song: Section`, `END`). Songs in the setlist that aren't in the open Live set show in orange, so that's your checklist.
+4. Drag each song's stems in from Live's Browser, with their locators (`Song: Section`, `END`). Plan songs that aren't in the open Live set are listed in orange under the setlist name, so that's your checklist.
 
 Each setlist remembers its own Live set (saved in `setlist.json`), so for next week's service you just switch setlists and tap Open. If you move or rename the file in Finder, the menu says so and offers to make a new copy or unlink it.
 

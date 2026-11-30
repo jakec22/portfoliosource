@@ -203,7 +203,8 @@
   .icon:hover { background: var(--panel); color: var(--text); }
   .icon svg { width: 20px; height: 20px; }
   #setPace { font-family: var(--mono); font-size: 13px; color: var(--dim); margin-top: 2px; }
-  #setPace:empty { display: none; }
+  #setPace:empty, #setMissing:empty { display: none; }
+  #setMissing { font-size: 13px; color: var(--queue); margin-top: 2px; }
   .over { color: var(--stop); font-weight: 650; }
   .under { color: var(--accent); font-weight: 650; }
 
@@ -241,11 +242,6 @@
   .row2 button.danger.armed { background: var(--stop); color: #200405; }
 
   /* Planning Center */
-  .divider { list-style: none; display: flex; align-items: baseline; gap: 10px; padding: 14px var(--gut-r) 6px calc(var(--gut) + 2.2em + 12px); font-size: 13px; color: var(--dim); border-bottom: 1px solid var(--line); }
-  .divider b { font-weight: 650; color: var(--dim); }
-  .divider.header b { color: var(--text); font-size: 14px; }
-  .divider .d { margin-left: auto; font-variant-numeric: tabular-nums; }
-  .divider.missing b { color: var(--queue); }
   .plan-badge { font-size: 12px; color: var(--dim); }
   .keytag { display: inline-block; margin-left: 8px; padding: 1px 7px; border-radius: 0; background: var(--raise); color: var(--text); font-size: 0.85em; }
   .pco { width: min(620px, calc(100vw - 32px)); }
@@ -290,8 +286,8 @@
   .pcolive .nxt b { color: var(--text); font-weight: 600; }
   .pcolive.err .cur, .pcolive.err .nxt { opacity: 0.6; }
   .pcolive .msg { color: var(--dim); font-size: 13px; }
-  .song.pcohit > .row, .divider.pcohit { box-shadow: inset 3px 0 0 var(--loop); }
-  .song.pcohit > .row .t::after, .divider.pcohit b::after { content: 'PCO Live'; margin-left: 8px; padding: 1px 6px; border-radius: 0; background: rgba(77, 163, 255, 0.16); color: var(--loop); font-size: 11px; font-weight: 700; vertical-align: middle; }
+  .song.pcohit > .row { box-shadow: inset 3px 0 0 var(--loop); }
+  .song.pcohit > .row .t::after { content: 'PCO Live'; margin-left: 8px; padding: 1px 6px; border-radius: 0; background: rgba(77, 163, 255, 0.16); color: var(--loop); font-size: 11px; font-weight: 700; vertical-align: middle; }
   .gapl { display: inline-flex; align-items: center; gap: 6px; font-size: 15px; color: var(--dim); }
   .gapl input { width: 4.5em !important; height: 40px !important; font-size: 16px; background: var(--panel); border: 1px solid var(--line); border-radius: 0; padding: 6px 8px; }
   .now .sec.count { color: var(--queue); }
@@ -314,10 +310,10 @@
   body { font-family: var(--sans); font-stretch: 100%; }
   .caps, .views button, .mixhead b, .menu h2, .sethead #setName, .setpick, .pcolive .lbl, .padtag, .chip, .next .l, .upnext .lbl,
   .tabs button, .row2 button, .mixhead button, .ed button, #doneBtn, .addpad, .pco .bar2 b, .pco .bar2 button, .pco .foot button,
-  .ms button, .nm, .divider b, .divider.header b, .opt > span:first-child {
+  .ms button, .nm, .opt > span:first-child {
     font-family: var(--display); font-stretch: 112%; text-transform: uppercase; letter-spacing: 0.06em;
   }
-  .now .pos, .times, #setSummary, .row .d, .divider .d, .divider span, .note, .status, .clock, .mixhead .sub, .pcolive .kind, .pcolive .msg,
+  .now .pos, .times, #setSummary, #setMissing, .row .d, .note, .status, .clock, .mixhead .sub, .pcolive .kind, .pcolive .msg,
   .search .hint, .search li .tag, .opt small, .now .notes, .next .h, .empty, .mixempty, .pco .msg, .pco .it .how, .keys {
     font-family: var(--mono); letter-spacing: 0; text-transform: none;
   }
@@ -351,9 +347,6 @@
   .sethead { padding-top: 18px; }
   .setpick { font-size: 13px; font-weight: 800; color: var(--text); }
   .keytag { font-family: var(--mono); font-weight: 700; text-transform: none; letter-spacing: 0; background: transparent; border: 1px solid var(--line); color: var(--dim); }
-  .divider { background: var(--panel); }
-  .divider b { font-size: 11px; font-weight: 700; }
-  .divider.header b { font-size: 12px; }
   .padtag { background: transparent; border: 1px solid var(--line); color: var(--dim); font-size: 10px; }
 
   /* Buttons: sage for the main action, outlined for everything else */
@@ -385,7 +378,7 @@
   .pcolive .lbl i { border-radius: 0; }
   .pcolive .cur { font-family: var(--display); font-stretch: 112%; text-transform: uppercase; letter-spacing: 0.04em; font-weight: 800; font-size: 15px; }
   .pcolive .nxt { font-family: var(--mono); }
-  .song.pcohit > .row .t::after, .divider.pcohit b::after { font-family: var(--display); background: transparent; border: 1px solid var(--loop); }
+  .song.pcohit > .row .t::after { font-family: var(--display); background: transparent; border: 1px solid var(--loop); }
 
   /* Setlist menu: radio boxes, wrapping buttons, Planning Center on its own rows */
   .setopt { justify-content: flex-start !important; gap: 12px !important; }
@@ -441,7 +434,7 @@
   <main>
     <section class="view setlist" aria-label="Setlist">
       <div class="sethead">
-        <div><button class="setpick" id="setPick" aria-haspopup="dialog"><span id="setName">Main</span><svg viewBox="0 0 24 24"><path d="M7.4 8.6 12 13.2l4.6-4.6L18 10l-6 6-6-6z"/></svg></button><div id="setSummary"></div><div id="setPace"></div></div>
+        <div><button class="setpick" id="setPick" aria-haspopup="dialog"><span id="setName">Main</span><svg viewBox="0 0 24 24"><path d="M7.4 8.6 12 13.2l4.6-4.6L18 10l-6 6-6-6z"/></svg></button><div id="setSummary"></div><div id="setPace"></div><div id="setMissing"></div></div>
         <button class="addpad" id="addPadBtn" hidden>+ Click &amp; pad song</button>
         <button id="doneBtn" hidden>Done</button>
       </div>
@@ -888,22 +881,19 @@
 
     const nx = inSong ? s.songs[s.nextSong] : null;
     $('next').innerHTML = !song ? '' : !inSong ? '<span class="l">Press play to start</span>'
-      : nx ? `<span class="l">Next</span>${planBetween(s, nx)}<b>${esc(nx.title)}</b><span class="h">${song.after === 'next' ? 'plays straight into it' : song.after === 'gap' ? `${song.gap}s break, then it starts` : 'stops after this song'}</span>`
+      : nx ? `<span class="l">Next</span><b>${esc(nx.title)}</b><span class="h">${song.after === 'next' ? 'plays straight into it' : song.after === 'gap' ? `${song.gap}s break, then it starts` : 'stops after this song'}</span>`
       : '<span class="l">Last song</span>';
   }
 
   function renderSetlist(s, song, inSong) {
     const playable = s.songs.filter((x) => !x.skip);
     $('setName').textContent = s.activeSetlist || 'Setlist';
+    // Plan songs that aren't in the open Live set: one line, only when there are some.
+    const missing = s.plan && s.plan.missing ? s.plan.missing.map((m) => m.title) : [];
+    $('setMissing').textContent = missing.length ? `Not in this Live set: ${missing.join(', ')}` : '';
     $('setSummary').textContent = s.songs.length ? `${playable.length} songs · ${clock(playable.reduce((a, x) => a + dur(x), 0))}${s.plan ? ' · from Planning Center' : ''}` : '';
     const isOpen = (x, i) => !editing && (opened.has(x.id) || (prefs.expand && i === s.currentSong));
     const key = JSON.stringify([editing, prefs.expand, [...opened], s.currentSong, Math.round(s.tempo), s.plan, s.songs.map((x) => [x.id, x.notes, x.skip, x.after, x.gap, x.sections, x.key])]);
-    // Planning Center items that aren't songs (and plan songs missing from Live),
-    // shown above the song they come before. Hidden while editing.
-    const extras = (before) => (!s.plan || editing ? '' : [
-      ...s.plan.dividers.filter((d) => d.before === before).map((d) => `<li class="divider ${d.type === 'header' ? 'header' : ''}" data-title="${esc(d.title)}"><b>${esc(d.title)}</b>${d.length ? `<span class="d">${clock(d.length)}</span>` : ''}</li>`),
-      ...s.plan.missing.filter((d) => d.before === before).map((d) => `<li class="divider missing" data-title="${esc(d.title)}"><b>${esc(d.title)}</b><span>not in your Live set</span></li>`),
-    ].join(''));
     if (key !== listKey && !drag) {
       listKey = key;
       let n = 0;
@@ -930,8 +920,8 @@
           }
           const secs = isOpen(x, i) ? `<ul class="secs">${x.sections.map((j) => `<li class="row" data-sec="${j}"><div class="fill"></div><span class="t">${esc(s.sections[j].label)}</span><span class="lp"></span><span class="d">${clock(sec2(s.sections[j].end - s.sections[j].start))}</span></li>`).join('')}</ul>` : '';
           const note = [x.notes, x.planNotes].filter(Boolean).join('\n');
-          return `${extras(x.id)}<li class="song${x.skip ? ' skip' : ''}${isOpen(x, i) ? ' open' : ''}" data-id="${esc(x.id)}">${head}${note ? `<div class="note">${esc(note)}</div>` : ''}${secs}</li>`;
-        }).join('') + extras(null);
+          return `<li class="song${x.skip ? ' skip' : ''}${isOpen(x, i) ? ' open' : ''}" data-id="${esc(x.id)}">${head}${note ? `<div class="note">${esc(note)}</div>` : ''}${secs}</li>`;
+        }).join('');
     }
     if (editing) return;
     const qSec = s.queued && s.sections[s.queued.index];
@@ -1026,7 +1016,7 @@
     const c = p.current;
     if (!c) return;
     document.querySelectorAll('#songs > li').forEach((li) => {
-      const hit = li.classList.contains('song') ? !!c.liveId && li.dataset.id === c.liveId : !c.liveId && li.dataset.title === c.title;
+      const hit = li.classList.contains('song') && !!c.liveId && li.dataset.id === c.liveId;
       li.classList.toggle('pcohit', hit);
     });
   }
@@ -1091,12 +1081,6 @@
   }
   $('q').addEventListener('input', () => { searchSel = 0; renderSearch(); });
 
-  // Plan items between this song and the next one, e.g. "Announcements →".
-  function planBetween(s, nx) {
-    if (!s.plan) return '';
-    const items = s.plan.dividers.filter((d) => d.before === nx.id && d.type !== 'header');
-    return items.length ? `<span class="l">${items.map((d) => esc(d.title)).join(', ')} →</span>` : '';
-  }
 
   // ---- Planning Center import (read-only) ----
   const pcoState = { step: 'types', back: null };
