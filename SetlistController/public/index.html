@@ -359,6 +359,8 @@
   .pco .foot button, #pcoImport { background: var(--accent); border: 0; color: var(--on-accent); font-size: 11px; font-weight: 800; }
   .pco .bar2 button { border: 0; color: var(--accent); }
   #doneBtn, .addpad { font-size: 11px; font-weight: 800; }
+  .expandall { font-family: var(--display); font-stretch: 112%; text-transform: uppercase; letter-spacing: 0.06em; font-size: 11px; font-weight: 800; color: var(--dim); padding: 6px 0; white-space: nowrap; }
+  .expandall:hover { color: var(--text); }
   .chip { font-size: 11px; font-weight: 700; border: 1px solid currentColor; background: transparent; }
   .menu, .search { border-color: #2c2c2a; box-shadow: 0 18px 40px rgba(0, 0, 0, 0.8); }
   .menu h2 { font-size: 11px; font-weight: 700; color: var(--dim); }
@@ -435,6 +437,7 @@
     <section class="view setlist" aria-label="Setlist">
       <div class="sethead">
         <div><button class="setpick" id="setPick" aria-haspopup="dialog"><span id="setName">Main</span><svg viewBox="0 0 24 24"><path d="M7.4 8.6 12 13.2l4.6-4.6L18 10l-6 6-6-6z"/></svg></button><div id="setSummary"></div><div id="setPace"></div><div id="setMissing"></div></div>
+        <button class="expandall" id="expandAll">Expand all</button>
         <button class="addpad" id="addPadBtn" hidden>+ Click &amp; pad song</button>
         <button id="doneBtn" hidden>Done</button>
       </div>
@@ -560,6 +563,10 @@
 
   const prefs = Object.assign({ view: 'performance', jump: 'dynamic', expand: true, both: false, lock: false, beats: true, mixLock: false }, store.get('prefs', {}));
   const opened = new Set(); // songs expanded by hand
+  const closed = new Set(); // songs collapsed by hand (wins over auto-expanding the current song)
+  // Songs that have sections to show (click & pad songs have none).
+  const expandable = () => (st ? st.songs.filter((x) => !isPad(x) && x.sections.length) : []);
+  const songOpen = (x) => opened.has(x.id) || (prefs.expand && st && st.songs[st.currentSong] === x && !closed.has(x.id));
   let st = null, editing = false, listKey = '', barKey = '';
 
   // The bridge version this page expects. When the page is newer than the
@@ -698,7 +705,17 @@
     }
     if (el('.chev')) {
       const id = el('.song').dataset.id;
-      opened.has(id) ? opened.delete(id) : opened.add(id);
+      const x = st.songs.find((y) => y.id === id);
+      if (x && songOpen(x)) { opened.delete(id); closed.add(id); } else { opened.add(id); closed.delete(id); }
+      listKey = '';
+      return render(st);
+    }
+    if (el('#expandAll')) {
+      const all = expandable();
+      const allOpen = all.length && all.every(songOpen);
+      opened.clear();
+      closed.clear();
+      for (const x of all) (allOpen ? closed : opened).add(x.id);
       listKey = '';
       return render(st);
     }
@@ -892,8 +909,11 @@
     const missing = s.plan && s.plan.missing ? s.plan.missing.map((m) => m.title) : [];
     $('setMissing').textContent = missing.length ? `Not in this Live set: ${missing.join(', ')}` : '';
     $('setSummary').textContent = s.songs.length ? `${playable.length} songs · ${clock(playable.reduce((a, x) => a + dur(x), 0))}${s.plan ? ' · from Planning Center' : ''}` : '';
-    const isOpen = (x, i) => !editing && (opened.has(x.id) || (prefs.expand && i === s.currentSong));
-    const key = JSON.stringify([editing, prefs.expand, [...opened], s.currentSong, Math.round(s.tempo), s.plan, s.songs.map((x) => [x.id, x.notes, x.skip, x.after, x.gap, x.sections, x.key])]);
+    const isOpen = (x) => !editing && !isPad(x) && songOpen(x);
+    const all = expandable();
+    $('expandAll').hidden = editing || !all.length;
+    $('expandAll').textContent = all.length && all.every(songOpen) ? 'Collapse all' : 'Expand all';
+    const key = JSON.stringify([editing, prefs.expand, [...opened], [...closed], s.currentSong, Math.round(s.tempo), s.plan, s.songs.map((x) => [x.id, x.notes, x.skip, x.after, x.gap, x.sections, x.key])]);
     if (key !== listKey && !drag) {
       listKey = key;
       let n = 0;
