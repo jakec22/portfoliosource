@@ -97,14 +97,14 @@ function parseSongs(sections) {
 
 function normalizeDoc(doc) {
   if (doc && doc.version === 2 && Array.isArray(doc.setlists) && doc.setlists.length) {
-    const out = { version: 2, active: doc.active, notes: { ...(doc.notes || {}) }, pcoLinks: { ...(doc.pcoLinks || {}) }, padSongs: cleanPadSongs(doc.padSongs), setlists: doc.setlists.map(cleanSetlist) };
+    const out = { version: 2, active: doc.active, notes: { ...(doc.notes || {}) }, pcoLinks: { ...(doc.pcoLinks || {}) }, padSongs: cleanPadSongs(doc.padSongs), liveTemplate: typeof doc.liveTemplate === 'string' ? doc.liveTemplate : null, setlists: doc.setlists.map(cleanSetlist) };
     if (!out.setlists.some((x) => x.name === out.active)) out.active = out.setlists[0].name;
     return out;
   }
   const v1 = (doc && Array.isArray(doc.songs) && doc.songs) || [];
   const notes = {};
   for (const e of v1) if (e.notes) notes[e.id] = e.notes;
-  return { version: 2, active: 'Main', notes, pcoLinks: {}, padSongs: {}, setlists: [cleanSetlist({ name: 'Main', songs: v1 })] };
+  return { version: 2, active: 'Main', notes, pcoLinks: {}, padSongs: {}, liveTemplate: null, setlists: [cleanSetlist({ name: 'Main', songs: v1 })] };
 }
 
 // ---- click & pad songs -------------------------------------------------------
@@ -161,6 +161,8 @@ function cleanSetlist(x) {
     targetEnd: /^\d{2}:\d{2}$/.test(x.targetEnd || '') ? x.targetEnd : null,
     songs: (x.songs || []).filter((e) => e && typeof e.id === 'string').map((e) => ({ id: e.id, skip: !!e.skip, after: AFTER.includes(e.after) ? e.after : 'stop', gap: cleanGap(e.gap) })),
   };
+  // The Live set made for this setlist (a copy of the master): { path, createdAt }
+  if (x.liveSet && typeof x.liveSet.path === 'string' && /\.als$/i.test(x.liveSet.path)) out.liveSet = { path: x.liveSet.path, createdAt: str(x.liveSet.createdAt, 40) };
   const p = x.plan;
   if (p && typeof p === 'object') {
     const info = {};

@@ -68,6 +68,8 @@ class LiveBridge extends EventEmitter {
       targetEnd: null, // 'HH:MM' the active setlist should finish by
       setStartedAt: null, // wall-clock ms of the first Play of the set
       plan: null, // the active setlist's Planning Center plan: { title, dates, dividers, missing }
+      liveTemplate: null, // path of the master Live set on the Mac
+      liveSet: null, // the active setlist's own Live set: { path, createdAt }
       // Click & pad song in charge: armed when playing is false. While playing,
       // Live runs on the "Click & Pad" locator with its metronome on and the
       // song's clip on the Pads track. startBeat: where the click started.
@@ -321,6 +323,8 @@ class LiveBridge extends EventEmitter {
     s.setlists = this.setlist.setlists.map((x) => x.name);
     s.activeSetlist = activeSetlist(this.setlist).name;
     s.targetEnd = activeSetlist(this.setlist).targetEnd;
+    s.liveTemplate = this.setlist.liveTemplate || null;
+    s.liveSet = activeSetlist(this.setlist).liveSet || null;
     const plan = activeSetlist(this.setlist).plan;
     s.plan = plan ? { serviceTypeId: plan.serviceTypeId, planId: plan.planId, title: plan.title, dates: plan.dates, dividers: plan.dividers, missing: plan.missing } : null;
     this._updateCurrent();
@@ -455,6 +459,20 @@ class LiveBridge extends EventEmitter {
   setPcoLive(v) {
     this.state.pcoLive = v;
     this._changed();
+  }
+
+  // Per-service Live sets (see livesets.js, which does the file work on the Mac).
+  setLiveTemplate(p) {
+    this._editDoc((doc) => { doc.liveTemplate = p; });
+  }
+
+  setLiveSet(setlistName, liveSet) {
+    this._editDoc((doc) => {
+      const list = doc.setlists.find((x) => x.name === setlistName);
+      if (!list) throw new Error(`No setlist "${setlistName}"`);
+      if (liveSet) list.liveSet = liveSet;
+      else delete list.liveSet;
+    });
   }
 
   // Changes to the document itself (which setlist, names, notes, target time).

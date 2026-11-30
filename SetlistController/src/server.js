@@ -56,6 +56,10 @@ const pco = createPcoRoutes({ client: pcoClient, bridge });
 const { createPcoLiveFollower } = require('./pco-live');
 const pcoLive = createPcoLiveFollower({ client: pcoClient, bridge });
 
+// Per-service Live sets: copies of the master Live set, opened in Live on this Mac.
+const { createLiveSets } = require('./livesets');
+const liveSets = createLiveSets({ bridge });
+
 const clients = new Set();
 let pending = false;
 
@@ -108,6 +112,22 @@ const server = http.createServer((req, res) => {
         res.end('{"ok":true}');
       } catch (err) {
         console.error(`  ✗ ${err.message}`);
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: err.message }));
+      }
+    });
+  } else if (req.url.startsWith('/api/liveset/')) {
+    const route = new URL(req.url, 'http://localhost').pathname.slice('/api/liveset/'.length);
+    let body = '';
+    req.on('data', (c) => { body += c; if (body.length > 1e4) req.destroy(); });
+    req.on('end', async () => {
+      try {
+        const data = await liveSets(req.method, route, body ? JSON.parse(body) : {});
+        if (req.method === 'POST') console.log(`→ Live set: ${route}`);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, data }));
+      } catch (err) {
+        console.error(`  ✗ Live set: ${err.message}`);
         res.writeHead(400, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ok: false, error: err.message }));
       }

@@ -400,6 +400,11 @@
   .pcobtns button { width: 100%; padding: 12px; text-align: left; white-space: normal; line-height: 1.3; font-family: var(--display); font-stretch: 112%; text-transform: uppercase; letter-spacing: 0.05em; font-size: 11px; font-weight: 800; background: transparent; border: 1px solid #3a3a38; color: var(--text); }
   .pcobtns button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 
+  .lsbox .note2 { padding: 0 10px 8px; font-family: var(--mono); font-size: 12px; color: var(--dim); overflow-wrap: anywhere; }
+  .lsbox .note2 b { color: var(--text); font-weight: 700; }
+  .linkbtn { color: var(--accent); font-family: var(--mono); font-size: 12px; text-decoration: underline; padding: 0; }
+  .pcobtns button:disabled { opacity: 0.4; }
+
   /* Mixer */
   .strip { background: #0e0e0e; border-color: #222; }
   .ms button { font-size: 12px; background: transparent; border: 1px solid #333; }
@@ -513,6 +518,9 @@
     <h2>This setlist must end by</h2>
     <div class="row2"><input type="time" id="targetInput" aria-label="Must end by"><button type="button" id="clearTarget">Clear</button></div>
     <div class="row2"><button type="button" id="resetTimer">Reset set timer</button></div>
+    <hr>
+    <h2>Live set for this setlist</h2>
+    <div id="liveSetBox" class="lsbox"></div>
   </div>
 
   <div class="menu" id="menu" hidden role="dialog" aria-label="Settings">
@@ -543,6 +551,10 @@
   // How the page reaches the bridge. The demo build swaps this for an in-browser bridge.
   const transport = window.SETLIST_TRANSPORT || {
     send: (cmd) => fetch('/api/command', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cmd) }).then((r) => r.json()),
+    liveset(method, route, body) {
+      return fetch(`/api/liveset/${route}`, method === 'POST' ? { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) } : {})
+        .then((r) => r.json()).then((r) => { if (!r.ok) throw new Error(r.error); return r.data; });
+    },
     pco(method, route, query = {}, body) {
       const qs = new URLSearchParams(query).toString();
       return fetch(`/api/pco/${route}${qs ? `?${qs}` : ''}`, method === 'POST' ? { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) } : {})
@@ -622,7 +634,7 @@
     $('scrim').hidden = !name;
     $('gearBtn').setAttribute('aria-expanded', String(name === 'menu'));
     if (name === 'search') { $('q').value = ''; searchSel = 0; renderSearch(); $('q').focus(); }
-    if (name === 'sheet') renderSheet();
+    if (name === 'sheet') { renderSheet(); refreshLiveSet(); }
   }
   const setMenu = (open) => openPanel(open ? 'menu' : null);
   function setEditing(on) {
@@ -1149,6 +1161,47 @@
       $('pcoImport').disabled = false;
     }
   }
+
+  // ---- per-service Live set (copied from the master Live set, opened on the Mac) ----
+  let ls = null, lsEditing = false;
+  const lsCall = (method, route, body) => (transport.liveset ? transport.liveset(method, route, body) : Promise.reject(new Error('Not available here')));
+  function refreshLiveSet() {
+    lsCall('GET', 'status').then((r) => { ls = r; renderLiveSet(); }).catch(() => { ls = null; renderLiveSet(); });
+  }
+  function renderLiveSet() {
+    const box = $('liveSetBox');
+    if (!ls) { box.innerHTML = '<div class="note2">Checking…</div>'; return; }
+    if (ls.demo) { box.innerHTML = '<div class="note2">On the Mac, this makes a copy of your master Live set for this setlist and opens it in Live.</div>'; return; }
+    const base = (p) => String(p).split('/').pop();
+    if (!ls.templateOk || lsEditing) {
+      box.innerHTML = `<div class="note2">${ls.template && !ls.templateOk ? `Can’t find <b>${esc(base(ls.template))}</b> any more. ` : ''}Your master Live set: the template with the Pads and Click tracks, the Click &amp; Pad locator and named channels. Paste its full path on this Mac. In Finder, right-click it, hold Option, and choose “Copy … as Pathname”.</div>
+        <form class="row2" id="lsTemplateForm"><input id="lsTemplate" placeholder="/Users/you/Music/Worship Project/Master.als" value="${esc(ls.template || '')}" aria-label="Master Live set path"><button type="submit">Save</button></form>`;
+      return;
+    }
+    const set = ls.liveSet;
+    box.innerHTML = `<div class="note2">Master: <b>${esc(base(ls.template))}</b> · <button type="button" class="linkbtn" data-ls="change">Change</button></div>
+      ${!set ? '<div class="pcobtns"><button type="button" class="primary" data-ls="create">Create a Live set for this setlist</button></div><div class="note2">Copies the master into its project folder, named after this setlist. Then drag each song in from Live’s Browser; songs not in the open set show in orange.</div>'
+        : set.exists ? `<div class="note2">This setlist: <b>${esc(set.file)}</b></div><div class="pcobtns"><button type="button" class="primary" data-ls="open"${ls.canOpen ? '' : ' disabled'}>Open in Live</button><button type="button" data-ls="reveal"${ls.canOpen ? '' : ' disabled'}>Show in Finder</button></div><div class="note2">Live will ask whether to save the set that’s open now.</div>`
+        : `<div class="note2">Can’t find <b>${esc(set.file)}</b>. It may have been moved or renamed.</div><div class="pcobtns"><button type="button" class="primary" data-ls="create">Make a new copy</button><button type="button" data-ls="forget">Unlink it</button></div>`}`;
+  }
+  document.addEventListener('submit', (e) => {
+    if (e.target.id !== 'lsTemplateForm') return;
+    e.preventDefault();
+    lsCall('POST', 'template', { path: $('lsTemplate').value }).then((r) => { ls = r; lsEditing = false; renderLiveSet(); }).catch((err) => problem(err.message));
+  });
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-ls]');
+    if (!b) return;
+    const what = b.dataset.ls;
+    if (what === 'change') { lsEditing = true; return renderLiveSet(); }
+    if (what === 'forget') { lsCall('POST', 'forget').then((r) => { ls = r; renderLiveSet(); }).catch((err) => problem(err.message)); return; }
+    b.disabled = true;
+    lsCall('POST', what).then((r) => {
+      ls = r;
+      renderLiveSet();
+      if (what === 'open') { openPanel(null); problem(`Opening ${r.liveSet.file} in Live…`); }
+    }).catch((err) => { problem(err.message); b.disabled = false; });
+  });
 
   // ---- setlists sheet ----
   function renderSheet() {

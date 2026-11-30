@@ -94,6 +94,10 @@ ready.then(() => require('./pco-live').createPcoLiveFollower({ client: pcoClient
 
 window.SETLIST_TRANSPORT = {
   pco: (method, route, query, body) => ready.then(() => pcoHandle(method, route, query || {}, body || {})),
+  // Making and opening Live sets needs the files on the Mac, so the demo only explains it.
+  liveset: (method, route) => (route === 'status'
+    ? Promise.resolve({ template: null, templateOk: false, liveSet: null, canOpen: false, demo: true })
+    : Promise.reject(new Error('Creating and opening Live sets happens on the Mac, where the files are.'))),
   send: (cmd) => ready.then(() => { try { bridge.command(cmd); return { ok: true }; } catch (e) { return { ok: false, error: e.message }; } }),
   subscribe(onState, onError, onMeters) {
     if (onMeters) bridge.on('meters', (m) => onMeters({ t: m.tracks.slice(), m: m.master }));

@@ -104,6 +104,14 @@ Decided: PCO Live **only displays**. It never advances, queues or stops anything
 - [ ] **[check]** The master fader and pan move Live's master, and its meter follows the output.
 - [ ] **[code]** Next, if wanted: stereo (left/right) meters, return tracks, hiding tracks you don't mix (Click, Pads), and per-device mixes.
 
+## 7. A Live set per service
+
+- [x] **[code]** Master Live set path; "Create a Live set for this setlist" copies it into the master's project folder, named after the setlist; Open in Live, Show in Finder; each setlist remembers its set.
+- [ ] **[you]** Build the master Live set: Pads track (12 key clips), Click track (meter clips), a `Click & Pad` locator after the last song, every channel named. Save it in its own Live project folder.
+- [ ] **[you]** Paste its path in the setlist menu (Live set for this setlist).
+- [ ] **[check]** Create a set for a setlist, Open in Live, and confirm the pads and click play: the samples are found from the copy.
+- [ ] **[check]** After Live switches sets, the app reconnects and shows the new set's songs within a few seconds.
+
 ---
 
 ## Already built (for reference)

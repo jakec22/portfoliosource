@@ -74,6 +74,19 @@ To try it without a token, run `PCO_FAKE=1 npm start`, which uses built-in sampl
 - Turn it off in the gear menu with **Follow PCO Live**.
 - If Planning Center can't be reached, the strip keeps the last position and says so.
 
+### A Live set per service
+
+Each setlist can have its own Live set, copied from a **master Live set**: your template with the Pads and Click tracks, the `Click & Pad` locator and every channel named the way you like.
+
+1. In the setlist menu, under **Live set for this setlist**, paste the master's full path on the Mac. In Finder, right-click the `.als`, hold Option, and choose "Copy … as Pathname". You only do this once.
+2. **Create a Live set for this setlist** copies the master into the **same Live project folder** and names it after the setlist, for example `December 6, 2026 · Light in the Harbor.als`. Keeping it in the same folder means the pad and click samples the master uses are still found. It never overwrites a file; a repeat name gets " (2)".
+3. **Open in Live** opens it on the Mac. Live asks whether to save the set that's open now, and the app reconnects to the new set by itself. **Show in Finder** shows the file.
+4. Drag each song's stems in from Live's Browser, with their locators (`Song: Section`, `END`). Songs in the setlist that aren't in the open Live set show in orange, so that's your checklist.
+
+Each setlist remembers its own Live set (saved in `setlist.json`), so for next week's service you just switch setlists and tap Open. If you move or rename the file in Finder, the menu says so and offers to make a new copy or unlink it.
+
+What it can't do: add songs to the new set for you. Live's remote control can't import songs from other sets. The app only copies the master into its own folder and only opens `.als` files it created.
+
 ### Click & pad songs
 
 For songs that aren't in your Ableton arrangement, a click & pad song plays Live's own metronome at the song's tempo and time signature, with a pad in the song's key. Everything comes out of Live, through your usual routing.
