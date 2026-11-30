@@ -1,0 +1,72 @@
+// HTTP server: serves the test page, streams state over Server-Sent Events,
+// and takes commands as JSON POSTs. No dependencies.
+
+const http = require('http');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { LiveBridge } = require('./live');
+
+const HTTP_PORT = Number(process.env.HTTP_PORT || 3080);
+const bridge = new LiveBridge({
+  host: process.env.LIVE_HOST || '127.0.0.1',
+  port: Number(process.env.LIVE_PORT || 11000),
+  listenPort: Number(process.env.LISTEN_PORT || 11001),
+});
+
+const page = path.join(__dirname, '..', 'public', 'index.html');
+const clients = new Set();
+let pending = false;
+
+// Throttle state pushes to ~25/s.
+bridge.on('state', () => {
+  if (pending) return;
+  pending = true;
+  setTimeout(() => {
+    pending = false;
+    const data = `data: ${JSON.stringify(bridge.state)}\n\n`;
+    for (const res of clients) res.write(data);
+  }, 40);
+});
+bridge.on('error', (err) => console.error('OSC error:', err.message));
+
+const server = http.createServer((req, res) => {
+  if (req.method === 'GET' && (req.url === '/' || req.url === '/index.html')) {
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    fs.createReadStream(page).pipe(res);
+  } else if (req.method === 'GET' && req.url === '/events') {
+    res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
+    res.write(`data: ${JSON.stringify(bridge.state)}\n\n`);
+    clients.add(res);
+    req.on('close', () => clients.delete(res));
+  } else if (req.method === 'GET' && req.url === '/api/state') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(bridge.state));
+  } else if (req.method === 'POST' && req.url === '/api/command') {
+    let body = '';
+    req.on('data', (c) => { body += c; if (body.length > 1e4) req.destroy(); });
+    req.on('end', () => {
+      try {
+        bridge.command(JSON.parse(body));
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end('{"ok":true}');
+      } catch (err) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: err.message }));
+      }
+    });
+  } else {
+    res.writeHead(404);
+    res.end();
+  }
+});
+
+bridge.start().then(() => {
+  server.listen(HTTP_PORT, '0.0.0.0', () => {
+    console.log(`Talking to AbletonOSC at ${bridge.host}:${bridge.port} (listening on ${bridge.listenPort})`);
+    console.log(`Open the controller:\n  http://localhost:${HTTP_PORT}`);
+    for (const list of Object.values(os.networkInterfaces())) {
+      for (const a of list || []) if (a.family === 'IPv4' && !a.internal) console.log(`  http://${a.address}:${HTTP_PORT}`);
+    }
+  });
+});

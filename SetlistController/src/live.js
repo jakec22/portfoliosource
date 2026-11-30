@@ -1,0 +1,264 @@
+// Talks to Ableton Live through the AbletonOSC remote script and keeps a live
+// picture of the transport + arrangement locators ("sections").
+// Adds what Live doesn't have natively: a queued jump that fires on time.
+
+const dgram = require('dgram');
+const EventEmitter = require('events');
+const osc = require('./osc');
+
+// Song.clip_trigger_quantization enum -> length in bars or beats (quarter notes).
+const QUANT = [
+  { name: 'None', beats: 0 },
+  { name: '8 Bars', bars: 8 },
+  { name: '4 Bars', bars: 4 },
+  { name: '2 Bars', bars: 2 },
+  { name: '1 Bar', bars: 1 },
+  { name: '1/2', beats: 2 },
+  { name: '1/2T', beats: 4 / 3 },
+  { name: '1/4', beats: 1 },
+  { name: '1/4T', beats: 2 / 3 },
+  { name: '1/8', beats: 0.5 },
+  { name: '1/8T', beats: 1 / 3 },
+  { name: '1/16', beats: 0.25 },
+  { name: '1/16T', beats: 1 / 6 },
+  { name: '1/32', beats: 0.125 },
+];
+
+const GET = (prop) => `/live/song/get/${prop}`;
+
+class LiveBridge extends EventEmitter {
+  constructor({ host = '127.0.0.1', port = 11000, listenPort = 11001 } = {}) {
+    super();
+    this.host = host;
+    this.port = port;
+    this.listenPort = listenPort;
+    this.lastReply = 0;
+    this.timers = [];
+    this.rawCues = '';
+    this.state = {
+      connected: false,
+      playing: false,
+      time: 0, // beats
+      tempo: 120,
+      sigNum: 4,
+      sigDen: 4,
+      quant: 4,
+      quantName: '1 Bar',
+      songLength: 0,
+      loop: { on: false, start: 0, length: 0 },
+      sections: [], // { name, start, end, cue } sorted by start; cue = AbletonOSC cue index
+      current: -1,
+      queued: null, // { index, keepLoop }
+      lastAction: null,
+      warning: null,
+    };
+  }
+
+  start() {
+    this.sock = dgram.createSocket('udp4');
+    this.sock.on('message', (buf) => {
+      let msgs;
+      try { msgs = osc.decode(buf); } catch { return; }
+      for (const m of msgs) this._onMessage(m);
+    });
+    this.sock.on('error', (err) => this.emit('error', err));
+    return new Promise((resolve) => {
+      this.sock.bind(this.listenPort, () => {
+        const every = (ms, fn) => { fn(); this.timers.push(setInterval(fn, ms)); };
+        every(40, () => this.send(GET('current_song_time')));
+        every(200, () => { this.send(GET('is_playing')); this.send(GET('loop')); this.send(GET('loop_start')); this.send(GET('loop_length')); });
+        every(1000, () => {
+          this.send('/live/test');
+          for (const p of ['tempo', 'signature_numerator', 'signature_denominator', 'clip_trigger_quantization', 'song_length']) this.send(GET(p));
+          this._setConnected(Date.now() - this.lastReply < 2500);
+        });
+        every(2000, () => this.send(GET('cue_points')));
+        resolve();
+      });
+    });
+  }
+
+  stop() {
+    this.timers.forEach(clearInterval);
+    this.timers = [];
+    if (this.sock) this.sock.close();
+  }
+
+  send(address, args = []) {
+    this.sock.send(osc.encode(address, args), this.port, this.host);
+  }
+
+  // ---- incoming ---------------------------------------------------------
+
+  _onMessage({ address, args }) {
+    this.lastReply = Date.now();
+    this._setConnected(true);
+    const s = this.state;
+    const v = args[0];
+    switch (address) {
+      case GET('current_song_time'):
+        s.time = v;
+        this._updateCurrent();
+        this._checkQueue();
+        break;
+      case GET('is_playing'): s.playing = !!v; break;
+      case GET('tempo'): s.tempo = v; break;
+      case GET('signature_numerator'): s.sigNum = v; this._buildSections(); break;
+      case GET('signature_denominator'): s.sigDen = v; this._buildSections(); break;
+      case GET('clip_trigger_quantization'):
+        s.quant = v;
+        s.quantName = (QUANT[v] || {}).name || String(v);
+        break;
+      case GET('song_length'):
+        if (s.songLength !== v) { s.songLength = v; this._buildSections(); }
+        break;
+      case GET('loop'): s.loop.on = !!v; break;
+      case GET('loop_start'): s.loop.start = v; break;
+      case GET('loop_length'): s.loop.length = v; break;
+      case GET('cue_points'): {
+        const key = JSON.stringify(args);
+        if (key !== this.rawCues) { this.rawCues = key; this._buildSections(); }
+        break;
+      }
+      default: return;
+    }
+    this._changed();
+  }
+
+  _setConnected(on) {
+    if (this.state.connected !== on) { this.state.connected = on; this._changed(); }
+  }
+
+  _changed() { this.emit('state', this.state); }
+
+  // ---- derived state ----------------------------------------------------
+
+  barBeats() { return (this.state.sigNum * 4) / this.state.sigDen; }
+
+  quantBeats() {
+    const q = QUANT[this.state.quant];
+    if (!q) return this.barBeats();
+    return q.bars ? q.bars * this.barBeats() : q.beats;
+  }
+
+  _buildSections() {
+    const args = this.rawCues ? JSON.parse(this.rawCues) : [];
+    const cues = [];
+    for (let i = 0; i + 1 < args.length; i += 2) cues.push({ name: args[i], start: args[i + 1], cue: i / 2 });
+    cues.sort((a, b) => a.start - b.start);
+    const s = this.state;
+    s.sections = cues.map((c, i) => {
+      const next = cues[i + 1];
+      const end = next ? next.start : Math.max(s.songLength, c.start + 4 * this.barBeats());
+      return { ...c, end };
+    });
+    if (s.queued && s.queued.index >= s.sections.length) s.queued = null;
+    this._updateCurrent();
+  }
+
+  _updateCurrent() {
+    const { sections, time } = this.state;
+    let cur = -1;
+    for (let i = 0; i < sections.length; i++) if (time >= sections[i].start - 1e-6) cur = i;
+    this.state.current = cur;
+  }
+
+  // ---- queue scheduler --------------------------------------------------
+  // Live quantizes locator jumps to the global quantization grid while playing.
+  // So we send the jump once the playhead is inside the last quantum before the
+  // section ends, and Live lands it exactly on the boundary.
+
+  _boundary() {
+    const s = this.state;
+    const cur = s.sections[s.current];
+    let end = cur ? cur.end : s.sections[0] ? s.sections[0].start : Infinity;
+    const loopEnd = s.loop.start + s.loop.length;
+    if (s.loop.on && s.time >= s.loop.start && s.time < loopEnd) end = loopEnd;
+    return end;
+  }
+
+  _checkQueue() {
+    const s = this.state;
+    if (!s.queued || !s.playing) return;
+    const q = this.quantBeats();
+    const lead = q > 0 ? q - 0.02 : (0.15 * s.tempo) / 60; // no quantization: ~150 ms early
+    if (s.time >= this._boundary() - lead) this._fireQueued();
+  }
+
+  _fireQueued() {
+    const { index, keepLoop } = this.state.queued;
+    const sec = this.state.sections[index];
+    this.state.queued = null;
+    if (!sec) return;
+    if (this.state.loop.on && !keepLoop) this._setLoop(false);
+    this.send('/live/song/cue_point/jump', [sec.cue]);
+    this._action(`Queued jump → ${sec.name}`);
+  }
+
+  _setLoop(on) {
+    this.send('/live/song/set/loop', [on ? 1 : 0]);
+    this.state.loop.on = on;
+  }
+
+  _action(text) {
+    this.state.lastAction = { text, at: Date.now() };
+    this._changed();
+  }
+
+  // ---- commands (from the UI) ------------------------------------------
+
+  command(cmd) {
+    const s = this.state;
+    const sec = s.sections[cmd.index];
+    const needsSection = ['jump', 'queue', 'loop'].includes(cmd.type);
+    if (needsSection && !sec) throw new Error(`No section at index ${cmd.index}`);
+
+    switch (cmd.type) {
+      case 'play': this.send('/live/song/start_playing'); this._action('Play'); break;
+      case 'continue': this.send('/live/song/continue_playing'); this._action('Continue'); break;
+      case 'stop': this.send('/live/song/stop_playing'); this._action('Stop'); break;
+      case 'jump':
+        // Immediate (Live still quantizes it to the next grid line while playing).
+        s.queued = null;
+        if (s.loop.on) this._setLoop(false);
+        this.send('/live/song/cue_point/jump', [sec.cue]);
+        this._action(`Jump → ${sec.name}`);
+        break;
+      case 'queue':
+        s.queued = { index: cmd.index, keepLoop: false };
+        this._action(`Queued ${sec.name} (after current section)`);
+        this._checkQueue();
+        break;
+      case 'cancelQueue':
+        s.queued = null;
+        this._action('Queue cleared');
+        break;
+      case 'loop':
+        // Loop brace = the section. If it isn't playing yet, queue a jump into it.
+        this.send('/live/song/set/loop_start', [osc.f(sec.start)]);
+        this.send('/live/song/set/loop_length', [osc.f(sec.end - sec.start)]);
+        this._setLoop(true);
+        Object.assign(s.loop, { start: sec.start, length: sec.end - sec.start });
+        if (cmd.index !== s.current) s.queued = { index: cmd.index, keepLoop: true };
+        this._action(`Looping ${sec.name}`);
+        break;
+      case 'unloop':
+        this._setLoop(false);
+        this._action('Loop released');
+        break;
+      case 'refresh':
+        this.rawCues = '';
+        this.send(GET('cue_points'));
+        break;
+      default:
+        throw new Error(`Unknown command: ${cmd.type}`);
+    }
+    // Warn when the grid is coarser than a section: Live would overshoot the boundary.
+    const q = this.quantBeats();
+    const short = s.sections.find((x) => x.end - x.start < q - 1e-6);
+    s.warning = short ? `Global quantization (${s.quantName}) is longer than section "${short.name}"; queued jumps will land late.` : null;
+    this._changed();
+  }
+}
+
+module.exports = { LiveBridge, QUANT };

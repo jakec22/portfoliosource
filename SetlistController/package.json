@@ -1,0 +1,15 @@
+{
+  "name": "setlist-controller",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Real-time section jumping, queueing and looping for Ableton Live over AbletonOSC",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "sim": "node sim/fake-live.js",
+    "test": "node --test test/*.test.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

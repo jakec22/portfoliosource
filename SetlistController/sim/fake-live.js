@@ -1,0 +1,113 @@
+// Fake Ableton Live + AbletonOSC for testing without Live.
+// Answers the same OSC addresses the bridge uses, advances the playhead at the
+// tempo, and quantizes locator jumps to the global grid like Live does.
+
+const dgram = require('dgram');
+const osc = require('../src/osc');
+const { QUANT } = require('../src/live');
+
+function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 4, log = false } = {}) {
+  const song = {
+    playing: false,
+    time: 0,
+    tempo,
+    sigNum: 4,
+    sigDen: 4,
+    quant,
+    loop: false,
+    loopStart: 0,
+    loopLength: 16,
+    // name, beat — deliberately not in time order, like Live can return them
+    cues: [['Intro', 0], ['Verse 1', 16], ['Chorus', 48], ['Verse 2', 80], ['Bridge', 112], ['Outro', 128]],
+    songLength: 144,
+    pendingJump: null, // { to, at }
+    jumps: [], // history: { to, at } for tests
+  };
+
+  const barBeats = () => (song.sigNum * 4) / song.sigDen;
+  const quantBeats = () => { const q = QUANT[song.quant]; return q.bars ? q.bars * barBeats() : q.beats; };
+  const nextGrid = (t) => { const q = quantBeats(); return q ? (Math.floor(t / q + 1e-9) + 1) * q : t; };
+
+  const sock = dgram.createSocket('udp4');
+  let replyHost = '127.0.0.1';
+  const reply = (address, args) => sock.send(osc.encode(address, args), replyPort, replyHost);
+
+  const getters = {
+    current_song_time: () => [osc.f(song.time)],
+    is_playing: () => [song.playing ? 1 : 0],
+    tempo: () => [osc.f(song.tempo)],
+    signature_numerator: () => [song.sigNum],
+    signature_denominator: () => [song.sigDen],
+    clip_trigger_quantization: () => [song.quant],
+    song_length: () => [osc.f(song.songLength)],
+    loop: () => [song.loop ? 1 : 0],
+    loop_start: () => [osc.f(song.loopStart)],
+    loop_length: () => [osc.f(song.loopLength)],
+    cue_points: () => song.cues.flatMap(([n, t]) => [n, osc.f(t)]),
+  };
+
+  function jumpTo(to) {
+    if (!song.playing || !quantBeats()) { song.time = to; song.jumps.push({ to, at: song.time }); return; }
+    song.pendingJump = { to, at: nextGrid(song.time) };
+  }
+
+  sock.on('message', (buf, rinfo) => {
+    replyHost = rinfo.address;
+    for (const { address, args } of osc.decode(buf)) {
+      if (log && !address.includes('/get/')) console.log('←', address, args.join(' '));
+      const v = args[0];
+      if (address === '/live/test') { reply('/live/test', ['ok']); continue; }
+      const get = address.match(/^\/live\/song\/get\/(\w+)$/);
+      if (get && getters[get[1]]) { reply(address, getters[get[1]]()); continue; }
+      switch (address) {
+        case '/live/song/start_playing': song.time = 0; song.playing = true; break;
+        case '/live/song/continue_playing': song.playing = true; break;
+        case '/live/song/stop_playing': song.playing = false; song.pendingJump = null; break;
+        case '/live/song/set/loop': song.loop = !!v; break;
+        case '/live/song/set/loop_start': song.loopStart = v; break;
+        case '/live/song/set/loop_length': song.loopLength = v; break;
+        case '/live/song/set/current_song_time': song.time = v; break;
+        case '/live/song/cue_point/jump': {
+          const cue = typeof v === 'string' ? song.cues.find((c) => c[0] === v) : song.cues[v];
+          if (cue) jumpTo(cue[1]);
+          break;
+        }
+      }
+    }
+  });
+
+  // Advance the playhead in small steps so jumps and loops are hit precisely.
+  let last = Date.now();
+  const timer = setInterval(() => {
+    const now = Date.now();
+    let dt = ((now - last) / 1000) * (song.tempo / 60);
+    last = now;
+    while (song.playing && dt > 0) {
+      const step = Math.min(dt, 0.01);
+      dt -= step;
+      const next = song.time + step;
+      const loopEnd = song.loopStart + song.loopLength;
+      if (song.pendingJump && next >= song.pendingJump.at) {
+        song.jumps.push({ to: song.pendingJump.to, at: song.pendingJump.at });
+        song.time = song.pendingJump.to + (next - song.pendingJump.at);
+        song.pendingJump = null;
+      } else if (song.loop && song.time < loopEnd && next >= loopEnd) {
+        song.time = song.loopStart + (next - loopEnd);
+      } else {
+        song.time = next;
+      }
+      if (song.time >= song.songLength) { song.playing = false; song.time = song.songLength; }
+    }
+  }, 5);
+
+  return new Promise((resolve) => sock.bind(port, () => resolve({
+    song,
+    close: () => { clearInterval(timer); sock.close(); },
+  })));
+}
+
+module.exports = { createFakeLive };
+
+if (require.main === module) {
+  createFakeLive({ log: true }).then(() => console.log('Fake Live listening on UDP 11000 (6 sections, 120 BPM, 1 bar quantization)'));
+}

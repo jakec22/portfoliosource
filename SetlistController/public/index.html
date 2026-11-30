@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Setlist Controller</title>
+<style>
+  :root {
+    --bg: #101113; --panel: #1a1c1f; --line: #2a2d31; --text: #eceef0; --dim: #8b9096;
+    --play: #3ccf7a; --queue: #f2b33d; --loop: #4aa8ff; --stop: #ff5c5c;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.4 system-ui, -apple-system, sans-serif; -webkit-tap-highlight-color: transparent; }
+  main { max-width: 720px; margin: 0 auto; padding: 16px; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+  h1 { font-size: 16px; margin: 0; font-weight: 600; }
+  .status { display: flex; align-items: center; gap: 6px; color: var(--dim); font-size: 13px; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--stop); }
+  .dot.on { background: var(--play); }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px; margin-bottom: 12px; }
+  .now { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+  .now .name { font-size: 26px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .now .pos { font-variant-numeric: tabular-nums; color: var(--dim); white-space: nowrap; }
+  .bar { height: 8px; background: var(--line); border-radius: 4px; margin: 10px 0 8px; overflow: hidden; }
+  .bar > div { height: 100%; width: 0; background: var(--play); transition: width 60ms linear; }
+  .meta { display: flex; flex-wrap: wrap; gap: 6px 14px; color: var(--dim); font-size: 13px; }
+  .meta b { color: var(--text); font-weight: 600; }
+  .transport { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  button { font: inherit; color: var(--text); background: #25282c; border: 1px solid var(--line); border-radius: 10px; padding: 12px 8px; cursor: pointer; touch-action: manipulation; }
+  button:active { transform: scale(0.97); }
+  button:disabled { opacity: 0.4; }
+  .transport .play { background: #1d3a2a; border-color: #2c5a40; }
+  .transport .stop { background: #3a1f1f; border-color: #5a2c2c; }
+  .notice { font-size: 13px; padding: 10px 12px; border-radius: 10px; margin-bottom: 12px; }
+  .notice.queued { background: #3a2f17; border: 1px solid #5c4a20; display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+  .notice.queued button { padding: 6px 10px; }
+  .notice.warn { background: #3a1f1f; border: 1px solid #5a2c2c; }
+  ol { list-style: none; margin: 0; padding: 0; }
+  li { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: center; padding: 10px; border-radius: 10px; border: 1px solid transparent; }
+  li + li { margin-top: 4px; }
+  li.current { border-color: var(--play); background: #16241c; }
+  li.queued { border-color: var(--queue); }
+  li.looping { border-color: var(--loop); background: #14202c; }
+  li .title { font-weight: 600; }
+  li .sub { color: var(--dim); font-size: 12px; font-variant-numeric: tabular-nums; }
+  li .actions { display: flex; gap: 6px; }
+  li .actions button { padding: 8px 10px; font-size: 13px; min-width: 56px; }
+  li .actions .q { color: var(--queue); }
+  li .actions .l { color: var(--loop); }
+  li .actions .l.on { background: var(--loop); color: #06121f; }
+  .empty { color: var(--dim); padding: 10px; }
+  .log { color: var(--dim); font-size: 12px; margin-top: 8px; min-height: 1.4em; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Setlist Controller</h1>
+    <div class="status"><span class="dot" id="dot"></span><span id="conn">Connecting…</span></div>
+  </header>
+
+  <section class="panel">
+    <div class="now"><div class="name" id="curName">—</div><div class="pos" id="pos">1.1</div></div>
+    <div class="bar"><div id="progress"></div></div>
+    <div class="meta">
+      <span><b id="tempo">—</b> BPM</span>
+      <span><b id="sig">—</b></span>
+      <span>Quantize <b id="quant">—</b></span>
+      <span id="remain"></span>
+    </div>
+  </section>
+
+  <div class="transport panel">
+    <button class="play" data-cmd="play">Play from start</button>
+    <button data-cmd="continue">Continue</button>
+    <button class="stop" data-cmd="stop">Stop</button>
+  </div>
+
+  <div id="queueBox"></div>
+  <div id="warnBox"></div>
+
+  <section class="panel">
+    <ol id="sections"></ol>
+    <div class="log" id="log"></div>
+  </section>
+</main>
+<script>
+  const $ = (id) => document.getElementById(id);
+  let st = null;
+
+  function send(cmd) {
+    fetch('/api/command', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cmd) })
+      .then((r) => r.json()).then((r) => { if (!r.ok) $('log').textContent = r.error; })
+      .catch(() => { $('log').textContent = 'Bridge unreachable'; });
+  }
+
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-cmd]');
+    if (!b) return;
+    const cmd = { type: b.dataset.cmd };
+    if (b.dataset.index !== undefined) cmd.index = Number(b.dataset.index);
+    send(cmd);
+  });
+
+  function barBeat(t, s) {
+    const beatLen = 4 / s.sigDen, barLen = s.sigNum * beatLen;
+    const bar = Math.floor(t / barLen + 1e-9);
+    const beat = Math.floor((t - bar * barLen) / beatLen + 1e-9);
+    return `${bar + 1}.${beat + 1}`;
+  }
+  const secs = (beats, s) => { const x = Math.max(0, beats * 60 / s.tempo); return `${Math.floor(x / 60)}:${String(Math.floor(x % 60)).padStart(2, '0')}`; };
+  const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+  let listKey = '';
+  function render(s) {
+    st = s;
+    $('dot').classList.toggle('on', s.connected);
+    $('conn').textContent = s.connected ? (s.playing ? 'Live · playing' : 'Live · stopped') : 'No reply from Live';
+    const cur = s.sections[s.current];
+    $('curName').textContent = cur ? cur.name : '—';
+    $('pos').textContent = barBeat(s.time, s);
+    $('tempo').textContent = s.tempo.toFixed(1);
+    $('sig').textContent = `${s.sigNum}/${s.sigDen}`;
+    $('quant').textContent = s.quantName;
+    const loopEnd = s.loop.start + s.loop.length;
+    const inLoop = s.loop.on && s.time >= s.loop.start && s.time < loopEnd;
+    const start = inLoop ? s.loop.start : cur ? cur.start : 0;
+    const end = inLoop ? loopEnd : cur ? cur.end : 1;
+    $('progress').style.width = `${Math.min(100, Math.max(0, (s.time - start) / (end - start) * 100))}%`;
+    $('progress').style.background = inLoop ? 'var(--loop)' : 'var(--play)';
+    $('remain').textContent = cur ? `${inLoop ? 'Loop' : 'Section'} ends in ${secs(end - s.time, s)}` : '';
+
+    const q = s.queued && s.sections[s.queued.index];
+    $('queueBox').innerHTML = q
+      ? `<div class="notice queued"><span>Next: <b>${esc(q.name)}</b> — jumps when ${inLoop ? 'the loop' : 'this section'} ends</span><button data-cmd="cancelQueue">Cancel</button></div>`
+      : '';
+    $('warnBox').innerHTML = s.warning ? `<div class="notice warn">${esc(s.warning)}</div>` : '';
+
+    // Rebuild the list only when its structure changes; toggle classes otherwise.
+    const key = JSON.stringify(s.sections);
+    if (key !== listKey) {
+      listKey = key;
+      $('sections').innerHTML = s.sections.length ? s.sections.map((x, i) => `
+        <li data-i="${i}">
+          <div><div class="title">${esc(x.name)}</div><div class="sub">Bar ${barBeat(x.start, s).split('.')[0]} · ${secs(x.end - x.start, s)}</div></div>
+          <div class="actions">
+            <button data-cmd="jump" data-index="${i}">Jump</button>
+            <button class="q" data-cmd="queue" data-index="${i}">Queue</button>
+            <button class="l" data-cmd="loop" data-index="${i}">Loop</button>
+          </div>
+        </li>`).join('') : '<div class="empty">No locators found. Add locators in Live\'s Arrangement View (one per section).</div>';
+    }
+    document.querySelectorAll('#sections li').forEach((li) => {
+      const i = Number(li.dataset.i), x = s.sections[i];
+      const looping = s.loop.on && Math.abs(s.loop.start - x.start) < 1e-3 && Math.abs(loopEnd - x.end) < 1e-3;
+      li.classList.toggle('current', i === s.current);
+      li.classList.toggle('queued', !!s.queued && s.queued.index === i);
+      li.classList.toggle('looping', looping);
+      const lb = li.querySelector('.l');
+      lb.classList.toggle('on', looping);
+      lb.dataset.cmd = looping ? 'unloop' : 'loop';
+      lb.textContent = looping ? 'Unloop' : 'Loop';
+    });
+    if (s.lastAction) $('log').textContent = s.lastAction.text;
+  }
+
+  function connect() {
+    const es = new EventSource('/events');
+    es.onmessage = (e) => render(JSON.parse(e.data));
+    es.onerror = () => { $('dot').classList.remove('on'); $('conn').textContent = 'Bridge offline — retrying'; };
+  }
+  connect();
+</script>
+</body>
+</html>
