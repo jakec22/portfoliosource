@@ -1874,24 +1874,38 @@ class LiveBridge extends EventEmitter {
       return;
     }
     if (key === this.padKey) return;
-    const fadeOut = Math.min(s.padFade.out, 2), fadeIn = Math.min(s.padFade.in, 2);
-    if (!fadeOut && !fadeIn) {
-      // No fades: just switch clips; the volume isn't touched.
-      if (slot === null) this.send('/live/track/stop_all_clips', [track]);
-      else this.send('/live/clip_slot/fire', [track, slot]);
-      this.padKey = slot === null ? null : key;
+    const had = this.padKey;
+    if (slot === null) {
+      // On to a song with no pad: fade the old one out, then stop it.
+      this.padKey = null;
+      if (!had) return;
+      if (!(s.padFade.out > 0)) { this.send('/live/track/stop_all_clips', [track]); return; }
+      if (this.padHome === null) this.padHome = this._padTrackVol();
+      this._rampPads(this.lastPadVol === null ? this._padTrackVol() : this.lastPadVol, 0, s.padFade.out, () => {
+        if (this.padKey !== null) return; // a pad started again meanwhile
+        this.send('/live/track/stop_all_clips', [track]);
+        this._setPadVol(this.padHome);
+      });
       return;
     }
-    if (this.padHome === null) this.padHome = this._padTrackVol();
-    const launch = () => {
-      if (slot === null) { this.send('/live/track/stop_all_clips', [track]); this.padKey = null; this._setPadVol(this.padHome); return; }
+    if (had) {
+      // Pad to pad: straight through. The new key takes over on Live's next
+      // launch step with no dip; the volume isn't touched (a fade-in still
+      // running carries on).
       this.send('/live/clip_slot/fire', [track, slot]);
       this.padKey = key;
-      if (!fadeIn) { this._setPadVol(this.padHome); return; }
-      this._whenPadStarts(slot, () => this._rampPads(0, this.padHome, fadeIn));
-    };
-    if (this.padKey && fadeOut) this._rampPads(this.lastPadVol === null ? this._padTrackVol() : this.lastPadVol, 0, fadeOut, launch);
-    else launch();
+      return;
+    }
+    // No pad playing before (or one still fading out to nothing): fade the new one in.
+    this.send('/live/clip_slot/fire', [track, slot]);
+    this.padKey = key;
+    const wasFading = !!this.padRampTimer; // the old pad still fading out to nothing
+    clearInterval(this.padRampTimer);
+    this.padRampTimer = null;
+    if (!(s.padFade.in > 0)) { if (wasFading) this._setPadVol(this.padHome === null ? this._padTrackVol() : this.padHome); return; }
+    if (this.padHome === null) this.padHome = this._padTrackVol();
+    this._setPadVol(0);
+    this._whenPadStarts(slot, () => this._rampPads(0, this.padHome, s.padFade.in));
   }
 
   // Stop the click now, fade the pad out while Live keeps running, then `after`.

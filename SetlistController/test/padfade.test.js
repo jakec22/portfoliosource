@@ -118,22 +118,17 @@ test('pad fades', async (t) => {
     await until(() => live.song.playingClips[1] === 'Eb Pad' && Math.abs(padsVolume() - 0.85) < 1e-6, 9000);
   });
 
-  await t.test('key change: the old pad dips out, the new one launches and fades in', async () => {
+  await t.test('changing songs while playing: pad to pad goes straight through, no dip', async () => {
+    await until(() => !bridge.padRampTimer);
     ev();
     bridge.command({ type: 'playSong', id: prayer.id });
     await until(() => live.song.playingClips[1] === 'A', 4000);
-    // The new pad starts on the next bar line (a bar is 4 s at 60 BPM), then fades in.
-    const seen = [];
-    await until(() => { seen.push(...ev()); const v = padVols(seen); return v.length > 2 && v[v.length - 1] === 0.85; }, 9000);
-    const e = seen;
-    const v = padVols(e);
-    const fire = e.findIndex((x) => x[0] === 'fire' && x[1] === 'A');
-    const zero = e.findIndex((x) => x[0] === 'track' && x[1] === 'Pads' && Math.abs(x[3]) < 1e-6);
-    assert.ok(zero >= 0 && zero < fire, 'down to silent before the new pad is launched');
-    assert.strictEqual(v[v.length - 1], 0.85, 'back up to the level after');
-    const heardFrom = live.song.playingSlots[1].at;
-    const firstUp = e.slice(fire).find((x) => x[0] === 'track' && x[1] === 'Pads' && x[2] === 'volume' && x[3] > 1e-6);
-    assert.ok(firstUp[4] >= heardFrom - 0.05, `the fade starts when the new pad is heard (beat ${heardFrom}), not when it's launched (rose at ${firstUp[4].toFixed(2)})`);
+    await wait(500);
+    const e = ev();
+    assert.ok(e.some((x) => x[0] === 'fire' && x[1] === 'A'), 'the new pad is launched');
+    assert.deepStrictEqual(padVols(e), [], 'the Pads volume is never touched');
+    assert.ok(Math.abs(padsVolume() - 0.85) < 1e-6);
+    assert.ok(live.song.playing);
     bridge.command({ type: 'setPadFade', in: 0, out: 0 });
     bridge.command({ type: 'stop' });
     await until(() => !live.song.playing);

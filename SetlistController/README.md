@@ -139,7 +139,7 @@ The gear menu shows a ✓ or ✗ for the locator, the Click track (with the mete
   - The fade-in starts when Live reports the pad clip is actually playing. If Live is already running, a launched clip waits for the next bar line, so no fade time is lost waiting for that bar.
   - On Stop, the click stops at once while the pad fades out. Live keeps running until the fade ends, then stops.
   - Moving to a Live song fades the pad out first, then sets the song up.
-  - A key change between click & pad songs dips the old pad out (up to 2 s), launches the new one on the next bar and fades it in.
+  - Changing from one click & pad song to another while playing goes straight through: the new key's pad takes over on the next bar with no dip, and the volume isn't touched. Going on to a click & pad song with no key fades the pad out; going from one with no key to one with a key fades the new pad in.
   - Set the times in the gear menu under **Pad fade in / out**, in seconds. The default is 4 and 4, and 0 means no fade.
   - **Crossfade:** while a pad is fading out after Stop, choose another click & pad song (tap it, or Next) and the fade stops where it is. The new song's tempo and click start, its pad takes over at that level, and the volume rises back to your normal level over the fade-in time. It never drops to silence, and Live keeps running. Press Play instead and the same pad comes back up from where it was.
   - Any other transport button during a fade-out (Stop again, or a Live song) finishes it at once.
