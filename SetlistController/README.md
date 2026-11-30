@@ -74,16 +74,17 @@ For songs that aren't in your Ableton arrangement, a click & pad song plays Live
 **One-time setup in Live:**
 1. **A `Click & Pad` locator.** Put it in an empty part of the arrangement, after your last song. Click & pad songs play from there, because Live's metronome only sounds while the transport runs. Without it, the last locator is used if it's an `END`.
 2. **A track named `Pads`.** Give it one Session clip per key, named by the key: `C`, `C#` or `Db`, `D` … `B`. Names like `Eb Pad` also work. Set the clips to loop. The track should be empty in the arrangement.
-3. **The metronome:** route Live's cue output (where the metronome goes) to your in-ear mix, as you normally would.
+3. **The click: a dedicated `Click` track (recommended).** Give it one-bar Session clips, one per time signature you use, named by the meter: `4/4`, `3/4`, `6/8` … (`6/8 Click` also works). Use MIDI clips (for example a Simpler or Drum Rack with your click sounds, accent on beat 1) or warped one-bar audio clicks, set to loop. Route the track to your in-ears like any click stem. It can be the same Click track your songs' stems use: Session clips take over that track only during a click & pad song, and the app hands it back to the arrangement afterwards.
+   - For a meter with no clip, and when there's no Click track at all, the app uses **Live's metronome** instead. Route Live's cue output to your in-ears if you rely on it. The Performance view says "Live metronome" when that happens.
 
-The gear menu shows a ✓ or ✗ for the locator and the Pads track, and which key clips it found. `npm run probe` checks the same things against your Live set.
+The gear menu shows a ✓ or ✗ for the locator, the Click track (with the meters it found) and the Pads track (with the keys it found). `npm run probe` checks the same things against your Live set.
 
 **Making one:** in Edit setlist, tap **+ Click & pad song**. Set the title, BPM, time signature, pad key (or "No pad") and, optionally, a length for the set timer. BPM counts the bottom number of the time signature, so 6/8 at 72 means 72 eighth notes a minute. In Planning Center's review screen, you can also choose **New click & pad song** for a plan song that isn't in your Live set. It takes the plan's key, and the arrangement's BPM and meter when Planning Center has them.
 
 **What happens:**
-- **Play:** the app sets Live's tempo and time signature, turns the metronome on, moves to the Click & Pad locator, and launches that key's pad clip. Launching the clip starts the transport.
-- **Stop, or moving on to a Live song:** the pad stops, the metronome goes back to how it was, and Live's tempo and time signature are restored. It also asks Live to re-enable tempo automation, so the next song plays at its own tempo.
-- **From one click & pad song to another while playing:** the tempo changes straight away, and the new pad clip comes in on Live's next launch step, so it crossfades if your clips are set up that way.
+- **Play:** the app sets Live's tempo and time signature, moves to the Click & Pad locator, and launches the meter's click clip and the key's pad clip together (or turns on Live's metronome if there's no click clip). Launching the clips starts the transport.
+- **Stop, or moving on to a Live song:** the click and pad clips stop, the Click and Pads tracks go back to the arrangement, the metronome goes back to how it was, and Live's tempo and time signature are restored. It also asks Live to re-enable tempo automation, so the next song plays at its own tempo.
+- **From one click & pad song to another while playing:** the tempo changes straight away. The new click and pad clips come in on Live's next launch step.
 - **Queued after a Live song:** it starts where that Live song (or section) ends.
 
 ### On stage

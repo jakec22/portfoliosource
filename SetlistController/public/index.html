@@ -601,7 +601,8 @@
     const r = s.padRig || {};
     const hasArea = r.clickArea !== null && r.clickArea !== undefined;
     const hasTrack = r.track !== null && r.track !== undefined;
-    $('padRig').innerHTML = `<span>Click &amp; pad in Live<small>${hasArea ? '✓ Click &amp; Pad locator' : '✗ No “Click &amp; Pad” locator: add one after your last song'} · ${hasTrack ? `✓ Pads track (${r.keys.length ? r.keys.join(' ') : 'no key clips yet'})` : '✗ No track named “Pads”'}</small></span>`;
+    const hasClick = r.clickTrack !== null && r.clickTrack !== undefined;
+    $('padRig').innerHTML = `<span>Click &amp; pad in Live<small>${hasArea ? '✓ Click &amp; Pad locator' : '✗ No “Click &amp; Pad” locator: add one after your last song'}<br>${hasClick ? `✓ Click track (${r.meters && r.meters.length ? r.meters.join(' ') : 'no meter clips yet'})` : '– No “Click” track: Live’s metronome is used'}<br>${hasTrack ? `✓ Pads track (${r.keys.length ? r.keys.join(' ') : 'no key clips yet'})` : '✗ No track named “Pads”'}</small></span>`;
     $('loopBtn').disabled = isPad(song);
     $('loopBtn').setAttribute('aria-pressed', String(s.loop.on));
     const qPad = s.queued && s.queued.pad && s.songs.find((x) => x.id === s.queued.pad);
@@ -627,7 +628,7 @@
     const n = song ? playable.indexOf(song) : -1;
     $('songPos').textContent = song ? `${n >= 0 ? `${n + 1} of ${playable.length}` : 'Skipped'}${inSong ? '' : ' · up next'}${isPad(song) ? ` · ${song.bpm} BPM · ${song.sigNum}/${song.sigDen}` : ''}${song.key ? ` · Key ${song.key}` : ''}` : '';
     $('songTitle').textContent = song ? song.title : s.sections.length ? '—' : 'No songs found';
-    $('secName').textContent = isPad(song) && inSong ? (s.pad && s.pad.playing ? 'Click & pad' : 'Click & pad · ready') : inSong && cur ? cur.label : '';
+    $('secName').textContent = isPad(song) && inSong ? (s.pad && s.pad.playing ? (s.pad.click === 'metronome' ? 'Click & pad · Live metronome' : 'Click & pad') : 'Click & pad · ready') : inSong && cur ? cur.label : '';
     $('secName').classList.toggle('loop', inLoop);
     const allNotes = song ? [song.notes, song.planNotes].filter(Boolean).join('\n') : '';
     $('notes').hidden = !allNotes;

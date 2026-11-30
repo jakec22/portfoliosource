@@ -40,6 +40,7 @@ class LiveBridge extends EventEmitter {
     this.endHandled = null; // song id whose end has already been acted on
     this.jumpInFlightUntil = 0; // wall-clock ms; a sent jump hasn't landed yet
     this.padClips = {}; // key -> clip slot index on the Pads track
+    this.clickClips = {}; // '6/8' -> clip slot index on the Click track
     this.saved = null; // Live's tempo / time signature / metronome before a click & pad song
     this.clickCue = null; // cue index of the Click & Pad locator
     this.padSettleUntil = 0; // ignore transport flicker while starting a click & pad song
@@ -67,7 +68,8 @@ class LiveBridge extends EventEmitter {
       // song's clip on the Pads track. startBeat: where the click started.
       pad: null, // { id, playing, startBeat }
       // What the Live set offers for click & pad songs.
-      padRig: { track: null, keys: [], clickArea: null }, // track: Pads track index; clickArea: beat of the Click & Pad locator
+      // track: Pads track index; clickTrack: Click track index; meters: click clips found
+      padRig: { track: null, keys: [], clickTrack: null, meters: [], clickArea: null }, // clickArea: beat of the Click & Pad locator
       currentSong: -1,
       nextSong: -1,
       queued: null, // { index, keepLoop }
@@ -100,6 +102,7 @@ class LiveBridge extends EventEmitter {
           this.send(GET('cue_points'));
           this.send(GET('track_names'));
           if (this.state.padRig.track !== null) this.send('/live/track/get/clips/name', [this.state.padRig.track]);
+          if (this.state.padRig.clickTrack !== null) this.send('/live/track/get/clips/name', [this.state.padRig.clickTrack]);
         });
         every(1000, () => this.send(GET('metronome')));
         resolve();
@@ -134,6 +137,7 @@ class LiveBridge extends EventEmitter {
         this._checkSongEnd();
         break;
       case GET('is_playing'):
+        if (!v && s.pad && s.pad.playing && Date.now() < this.padSettleUntil) break; // still starting up
         if (Date.now() > this.padSettleUntil) {
           // Started in Live while a click & pad song was only armed: Live takes over.
           if (v && !s.playing && s.pad && !s.pad.playing) s.pad = null;
@@ -141,6 +145,7 @@ class LiveBridge extends EventEmitter {
           if (!v && s.playing && s.pad && s.pad.playing) { s.pad = { ...s.pad, playing: false, startBeat: null }; this._padLeave(); }
         }
         s.playing = !!v;
+        this.liveRunning = !!v;
         if (s.playing && !s.setStartedAt) s.setStartedAt = Date.now();
         break;
       case GET('tempo'): s.tempo = v; break;
@@ -156,18 +161,32 @@ class LiveBridge extends EventEmitter {
       case GET('loop'): s.loop.on = !!v; break;
       case GET('metronome'): this.metronome = !!v; break;
       case GET('track_names'): {
-        const i = args.findIndex((n) => typeof n === 'string' && /^\s*pads?\s*$/i.test(n));
-        s.padRig = { ...s.padRig, track: i >= 0 ? i : null };
-        if (i < 0) { this.padClips = {}; s.padRig.keys = []; }
+        const find = (re) => { const i = args.findIndex((n) => typeof n === 'string' && re.test(n)); return i >= 0 ? i : null; };
+        const track = find(/^\s*pads?\s*$/i);
+        const clickTrack = find(/^\s*click(\s*track)?\s*$/i);
+        s.padRig = { ...s.padRig, track, clickTrack };
+        if (track === null) { this.padClips = {}; s.padRig.keys = []; }
+        if (clickTrack === null) { this.clickClips = {}; s.padRig.meters = []; }
         break;
       }
       case '/live/track/get/clips/name': {
         // Replies "track index, name, name, …" (empty slots come back empty/null).
-        const names = typeof args[0] === 'number' && args.length > 1 ? args.slice(1) : args;
+        const track = typeof args[0] === 'number' ? args[0] : s.padRig.track;
+        const names = typeof args[0] === 'number' ? args.slice(1) : args;
         const clips = {};
-        names.forEach((n, slot) => { const k = typeof n === 'string' ? keyRoot(n) : ''; if (k && !(k in clips)) clips[k] = slot; });
-        this.padClips = clips;
-        s.padRig = { ...s.padRig, keys: Object.keys(clips) };
+        if (track === s.padRig.clickTrack) {
+          // Click clips are named by meter: "4/4", "6/8 Click" …
+          names.forEach((n, slot) => {
+            const m = typeof n === 'string' && n.match(/(\d{1,2})\s*\/\s*(\d{1,2})/);
+            if (m && !(`${+m[1]}/${+m[2]}` in clips)) clips[`${+m[1]}/${+m[2]}`] = slot;
+          });
+          this.clickClips = clips;
+          s.padRig = { ...s.padRig, meters: Object.keys(clips) };
+        } else if (track === s.padRig.track) {
+          names.forEach((n, slot) => { const k = typeof n === 'string' ? keyRoot(n) : ''; if (k && !(k in clips)) clips[k] = slot; });
+          this.padClips = clips;
+          s.padRig = { ...s.padRig, keys: Object.keys(clips) };
+        }
         break;
       }
       case GET('loop_start'): s.loop.start = v; break;
@@ -461,39 +480,61 @@ class LiveBridge extends EventEmitter {
     this.padSettleUntil = Date.now() + 1500;
     this._jump([this.clickCue]); // stopped: moves Live's insert marker there
     this._padSound(song);
-    const slot = this._padSlot(song);
+    const click = this._clickSlot(song);
+    this._padSlot(song); // reports a missing pad clip now
     setTimeout(() => {
-      // Launching a clip starts Live's transport; with no pad, start it ourselves.
-      if (slot !== null) this.send('/live/clip_slot/fire', [s.padRig.track, slot]);
-      else this.send('/live/song/start_playing');
-      setTimeout(() => { if (!this.state.playing) this.send('/live/song/start_playing'); }, 300);
+      // Launching clips starts Live's transport. Both go out back to back so they
+      // start together; with neither, start the transport ourselves (metronome).
+      // Uses the song that's current now, in case Next was pressed meanwhile.
+      const cur = s.pad && s.pad.playing && s.songs.find((x) => x.id === s.pad.id);
+      if (!cur) return;
+      const c = this._clickSlot(cur);
+      const p = this._padSlot(cur, true);
+      if (c !== null) this.send('/live/clip_slot/fire', [s.padRig.clickTrack, c]);
+      if (p !== null) this.send('/live/clip_slot/fire', [s.padRig.track, p]);
+      if (c === null && p === null) this.send('/live/song/start_playing');
+      setTimeout(() => { if (s.pad && s.pad.playing && !this.liveRunning) this.send('/live/song/start_playing'); }, 300);
     }, 120);
-    s.pad = { id: song.id, playing: true, startBeat: s.padRig.clickArea };
+    s.pad = { id: song.id, playing: true, startBeat: s.padRig.clickArea, click: click === null ? 'metronome' : 'track' };
     s.playing = true;
     if (!s.setStartedAt) s.setStartedAt = Date.now();
     this._updateCurrent();
     this._action(`Playing ${song.title}`);
   }
 
-  // Tempo, time signature, metronome on, and (when already running) the pad clip.
+  // Tempo and time signature; the click (a clip on the Click track for this
+  // meter, or Live's metronome when there isn't one); and, when Live is already
+  // running, the click and pad clips (they switch on Live's next launch step).
   _padSound(song) {
     const s = this.state;
+    const click = this._clickSlot(song);
     this.send('/live/song/set/tempo', [osc.f(song.bpm)]);
     this.send('/live/song/set/signature_numerator', [song.sigNum]);
     this.send('/live/song/set/signature_denominator', [song.sigDen]);
-    this.send('/live/song/set/metronome', [1]);
+    this.send('/live/song/set/metronome', [click === null ? 1 : 0]);
     Object.assign(s, { tempo: song.bpm, sigNum: song.sigNum, sigDen: song.sigDen });
-    if (s.playing) {
+    s.pad = s.pad && { ...s.pad, click: click === null ? 'metronome' : 'track' };
+    if (s.playing || (s.pad && s.pad.playing)) {
+      if (click !== null) this.send('/live/clip_slot/fire', [s.padRig.clickTrack, click]);
+      else if (s.padRig.clickTrack !== null) this.send('/live/track/stop_all_clips', [s.padRig.clickTrack]);
       const slot = this._padSlot(song);
       if (slot !== null) this.send('/live/clip_slot/fire', [s.padRig.track, slot]);
       else if (s.padRig.track !== null) this.send('/live/track/stop_all_clips', [s.padRig.track]);
     }
   }
 
-  _padSlot(song) {
+  // Clip on the Click track for the song's meter, or null (use Live's metronome).
+  _clickSlot(song) {
+    if (this.state.padRig.clickTrack === null) return null;
+    const slot = this.clickClips[`${song.sigNum}/${song.sigDen}`];
+    return slot === undefined ? null : slot;
+  }
+
+  _padSlot(song, quiet) {
     const s = this.state;
     const key = keyRoot(song.key);
     if (!key) return null;
+    if (quiet) return s.padRig.track !== null && key in this.padClips ? this.padClips[key] : null;
     if (s.padRig.track === null) { this._error('No track named "Pads" in the Live set, so there\'s no pad. The click still plays.'); return null; }
     if (!(key in this.padClips)) { this._error(`The Pads track has no clip for ${key}. Name a clip "${key}" to add one. The click still plays.`); return null; }
     return this.padClips[key];
@@ -503,6 +544,7 @@ class LiveBridge extends EventEmitter {
   _padLeave() {
     const s = this.state;
     if (s.padRig.track !== null) this.send('/live/track/stop_all_clips', [s.padRig.track]);
+    if (s.padRig.clickTrack !== null) this.send('/live/track/stop_all_clips', [s.padRig.clickTrack]);
     this.send('/live/song/set/back_to_arranger', [0]);
     if (this.saved) {
       const v = this.saved;

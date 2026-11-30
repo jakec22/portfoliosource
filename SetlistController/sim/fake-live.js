@@ -52,10 +52,10 @@ function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 
     metronome: false,
     // Tracks; "Pads" holds one Session clip per key (two slots left empty).
     tracks: [
-      { name: 'Click', clips: [] },
+      { name: 'Click', clips: ['4/4', null, '6/8 Click', '3/4'] },
       { name: 'Pads', clips: ['C', null, 'C#', 'D', 'Eb Pad', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'] },
     ],
-    playingClip: null, // { track, slot }
+    playingClips: {}, // track index -> clip name
     backToArranger: false,
     events: [], // what the bridge asked for, for tests
     jumps: [], // history: { to, at } for tests
@@ -109,7 +109,7 @@ function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 
         case '/live/song/continue_playing': if (!song.playing && song.stopPos !== null) song.time = song.stopPos; song.stopPos = null; song.playing = true; break;
         case '/live/song/stop_playing':
           if (song.playing) { song.stopPos = song.time; song.time = song.marker; }
-          song.playing = false; song.pendingJump = null; song.playingClip = null; break;
+          song.playing = false; song.pendingJump = null; song.playingClips = {}; break;
         case '/live/song/set/loop': song.loop = !!v; break;
         case '/live/song/set/tempo': song.tempo = v; song.events.push(['tempo', v]); break;
         case '/live/song/set/signature_numerator': song.sigNum = v; song.events.push(['sigNum', v]); break;
@@ -121,15 +121,15 @@ function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 
           // Like Live: launching a clip while stopped starts the transport.
           const [track, slot] = args;
           if (!song.tracks[track] || !song.tracks[track].clips[slot]) break;
-          song.playingClip = { track, slot, name: song.tracks[track].clips[slot] };
+          song.playingClips[track] = song.tracks[track].clips[slot];
           song.backToArranger = true;
-          song.events.push(['fire', song.playingClip.name]);
+          song.events.push(['fire', song.tracks[track].clips[slot]]);
           if (!song.playing) { song.time = song.marker; song.stopPos = null; song.playing = true; }
           break;
         }
         case '/live/track/stop_all_clips':
-          song.events.push(['stopClips']);
-          if (song.playingClip && song.playingClip.track === v) song.playingClip = null;
+          song.events.push(['stopClips', song.tracks[v] ? song.tracks[v].name : v]);
+          delete song.playingClips[v];
           break;
         case '/live/song/set/loop_start': song.loopStart = v; break;
         case '/live/song/set/loop_length': song.loopLength = v; break;

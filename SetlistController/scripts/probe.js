@@ -67,6 +67,16 @@ sock.bind(Number(process.env.LISTEN_PORT || 11001), async () => {
     const clipNames = r ? r.args.filter((x) => typeof x === 'string' && x) : [];
     say(clipNames.length > 0, r ? `Pads clips: ${clipNames.join(', ') || '(none)'}` : 'No reply listing the Pads clips');
   }
+  const clickIdx = names.findIndex((n) => typeof n === 'string' && /^\s*click(\s*track)?\s*$/i.test(n));
+  if (clickIdx < 0) say(true, 'No "Click" track: click & pad songs will use Live\'s metronome');
+  else {
+    replies.length = 0;
+    send('/live/track/get/clips/name', [clickIdx]);
+    await wait(400);
+    const r = replies.find((x) => x.address === '/live/track/get/clips/name');
+    const meters = r ? r.args.filter((x) => typeof x === 'string' && /\d{1,2}\s*\/\s*\d{1,2}/.test(x)) : [];
+    say(meters.length > 0, `Click track found (track ${clickIdx + 1}). Meter clips: ${meters.join(', ') || 'none. Name clips like 4/4 or 6/8'}`);
+  }
   const hasArea = cues.some((x, i) => i % 2 === 0 && /^\s*click\s*(&|and|\+)?\s*pads?\s*$/i.test(x));
   say(hasArea, hasArea ? '"Click & Pad" locator found' : 'No "Click & Pad" locator (click & pad songs will use the last END, if it is the last locator)');
   const [met] = (await ask('metronome')) || [];
