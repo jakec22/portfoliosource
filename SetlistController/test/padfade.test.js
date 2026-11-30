@@ -75,18 +75,47 @@ test('pad fades', async (t) => {
     assert.ok(Math.abs(padsVolume() - 0.85) < 1e-6);
   });
 
-  await t.test('pressing Play during a fade-out finishes it at once', async () => {
+  await t.test('Play during the Stop fade-out: the same pad comes back up from where it got to', async () => {
     bridge.command({ type: 'playSong', id: pad.id });
     bridge.command({ type: 'play' });
     await until(() => live.song.playingClips[1]);
     await wait(800);
     bridge.command({ type: 'stop' });
-    await wait(100);
+    await wait(250);
+    ev();
     bridge.command({ type: 'play' }); // start it again straight away
-    assert.strictEqual(bridge.padFading, null, 'the fade-out was finished');
+    assert.strictEqual(bridge.padFading, null, 'the fade-out was dropped');
     assert.strictEqual(s.pad.playing, true);
-    await until(() => live.song.playingClips[1] === 'Eb Pad');
     await wait(900);
+    const e = ev();
+    const v = padVols(e);
+    assert.ok(live.song.playing, 'Live never stopped');
+    assert.ok(!e.some((x) => x[0] === 'fire' && x[1] === 'Eb Pad'), 'same pad clip kept, not relaunched');
+    assert.ok(v.length >= 5 && v[0] > 0.1, `rises from the level it had faded to, not from silence (${v[0]})`);
+    assert.ok(v.every((x, i) => i === 0 || x >= v[i - 1]), 'only goes up');
+    assert.strictEqual(v[v.length - 1], 0.85);
+  });
+
+  await t.test('Stop, then another click & pad song: switches pads at the fade floor and rises back up', async () => {
+    bridge.command({ type: 'stop' });
+    await wait(250);
+    ev();
+    bridge.command({ type: 'playSong', id: prayer.id });
+    assert.strictEqual(s.pad.id, prayer.id);
+    assert.strictEqual(s.pad.playing, true);
+    assert.strictEqual(s.playing, true);
+    const seen = [];
+    await until(() => { seen.push(...ev()); const v = padVols(seen); return live.song.playingClips[1] === 'A' && v.length > 2 && v[v.length - 1] === 0.85; }, 9000);
+    const v = padVols(seen);
+    assert.ok(live.song.playing, 'Live never stopped');
+    assert.ok(Math.min(...v) > 0.1, `never down to silence (lowest ${Math.min(...v)})`);
+    assert.ok(v.every((x, i) => i === 0 || x >= v[i - 1]), 'only goes up from the floor');
+    assert.ok(seen.some((x) => x[0] === 'tempo' && x[1] === 60), 'the new song’s tempo');
+    // back to the Eb pad the same way, for the next test
+    bridge.command({ type: 'stop' });
+    await wait(250);
+    bridge.command({ type: 'playSong', id: pad.id });
+    await until(() => live.song.playingClips[1] === 'Eb Pad' && Math.abs(padsVolume() - 0.85) < 1e-6, 9000);
   });
 
   await t.test('key change: the old pad dips out, the new one launches and fades in', async () => {
