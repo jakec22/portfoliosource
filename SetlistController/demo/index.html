@@ -983,11 +983,13 @@ const QUANT = [
   { name: '1/32', beats: 0.125 },
 ];
 
+const PAD_TAIL_MS = 8000; // after a pad fades out and stops, how long its tail is kept down
 const GET = (prop) => `/live/song/get/${prop}`;
 
 class LiveBridge extends EventEmitter {
-  constructor({ host = '127.0.0.1', port = 11000, listenPort = 11001 } = {}) {
+  constructor({ host = '127.0.0.1', port = 11000, listenPort = 11001, padTailMs = PAD_TAIL_MS } = {}) {
     super();
+    this.padTailMs = padTailMs;
     this.host = host;
     this.port = port;
     this.listenPort = listenPort;
@@ -1124,6 +1126,7 @@ class LiveBridge extends EventEmitter {
   }
 
   stop() {
+    if (this.padRestoreTimer) this._restorePadVol(); // never leave the Pads fader down
     this.closed = true;
     this.timers.forEach(clearInterval);
     this.timers = [];
@@ -1162,6 +1165,7 @@ class LiveBridge extends EventEmitter {
         }
         if (v && !s.playing && Date.now() - (this.stopSentAt || 0) < 400) break; // reply sent before our Stop arrived
         if (v && !s.playing && s.countdown) this._cancelCountdown();
+        if (v && this.padRestoreTimer && !(s.pad && s.pad.playing)) this._restorePadVol();
         s.playing = !!v;
         this.liveRunning = !!v;
         if (s.playing && !s.setStartedAt) s.setStartedAt = Date.now();
@@ -1245,6 +1249,13 @@ class LiveBridge extends EventEmitter {
         const prop = { volume: 'volume', panning: 'pan', mute: 'mute', solo: 'solo', color: 'color' }[address.split('/').pop()];
         if (!t || (this.mixHold[`${args[0]}:${prop}`] || 0) > Date.now()) break;
         const val = prop === 'mute' || prop === 'solo' ? !!args[1] : Number(args[1]);
+        if (prop === 'volume' && args[0] === s.padRig.track && this.padRestoreTimer && Date.now() - this.padVolSetAt > 1000 && Math.abs(val - (this.lastPadVol || 0)) > 0.02) {
+          // moved in Live while the pad's tail was held down: that's your level now
+          clearTimeout(this.padRestoreTimer);
+          this.padRestoreTimer = null;
+          this.padHome = null;
+          this.lastPadVol = null;
+        }
         if (prop === 'volume' && args[0] === s.padRig.track && !this.padRampTimer && this.padHome === null && Date.now() - this.padVolSetAt > 1000) this.padLevel = val;
         if (t[prop] === val) return; // no change: no redraw
         s.mixer.tracks[args[0]] = { ...t, [prop]: val };
@@ -1727,6 +1738,8 @@ class LiveBridge extends EventEmitter {
       return;
     }
     if (!this.saved) this.saved = { tempo: s.tempo, sigNum: s.sigNum, sigDen: s.sigDen, metronome: !!this.metronome };
+    clearTimeout(this.padRestoreTimer); // its fade-in goes up to your level
+    this.padRestoreTimer = null;
     this.padSettleUntil = Date.now() + 1500;
     this._jump([this.clickCue]); // stopped: moves Live's insert marker there
     if (s.padRig.clickArea !== null) this.send('/live/song/set/current_song_time', [osc.f(s.padRig.clickArea)]);
@@ -1974,6 +1987,8 @@ class LiveBridge extends EventEmitter {
   }
 
   _restorePadVol() {
+    clearTimeout(this.padRestoreTimer);
+    this.padRestoreTimer = null;
     clearInterval(this.padRampTimer);
     this.padRampTimer = null;
     if (this.padHome !== null) this._setPadVol(this.padHome);
@@ -2003,7 +2018,16 @@ class LiveBridge extends EventEmitter {
     const s = this.state;
     if (s.padRig.track !== null) this.send('/live/track/stop_all_clips', [s.padRig.track]);
     this.padKey = null;
-    this._restorePadVol();
+    if (this.padHome !== null && this.lastPadVol !== null && this.lastPadVol < this.padHome - 0.01) {
+      // The pad was faded down. A reverb, delay or long release on the Pads track
+      // keeps ringing after Live stops, so putting the fader straight back up
+      // would bring that tail back loud. Keep it down for a while; it goes back
+      // up sooner if anything needs the Pads track (Play, a click & pad song).
+      clearInterval(this.padRampTimer);
+      this.padRampTimer = null;
+      clearTimeout(this.padRestoreTimer);
+      this.padRestoreTimer = setTimeout(() => this._restorePadVol(), this.padTailMs);
+    } else this._restorePadVol();
     if (s.padRig.clickTrack !== null) this.send('/live/track/stop_all_clips', [s.padRig.clickTrack]);
     this.send('/live/song/set/back_to_arranger', [0]);
     if (this.saved) {
@@ -2137,6 +2161,7 @@ class LiveBridge extends EventEmitter {
           if (!s.pad.playing) this._padPlay();
           break;
         }
+        if (this.padRestoreTimer) this._restorePadVol(); // a Live song may use the Pads track
         this.send(cmd.type === 'play' ? '/live/song/start_playing' : '/live/song/continue_playing');
         this._action(cmd.type === 'play' ? 'Play' : 'Continue');
         break;
@@ -2404,6 +2429,7 @@ class LiveBridge extends EventEmitter {
           hold('volume');
           if (t.index === s.padRig.track) {
             this.padLevel = next.volume;
+            if (this.padRestoreTimer) { clearTimeout(this.padRestoreTimer); this.padRestoreTimer = null; this.padHome = null; this.lastPadVol = null; }
             if (this.padHome !== null && !this.padRampTimer) this.padHome = next.volume;
           }
         }

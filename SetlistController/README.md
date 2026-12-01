@@ -139,6 +139,7 @@ The gear menu shows a ✓ or ✗ for the locator, the Click track (with the mete
 - **Pad fades:** the pad fades in when it starts and fades out when it stops. The app moves the Pads track's own fader in Live, then puts it back to your level.
   - The fade-in starts when Live reports the pad clip is actually playing. If Live is already running, a launched clip waits for the next bar line, so no fade time is lost waiting for that bar.
   - On Stop, the click stops at once while the pad fades out. Live keeps running until the fade ends, then stops.
+  - After that, the Pads fader stays down for 8 seconds before going back to your level, so a reverb, delay or long release on the Pads track can't ring out loud. It goes back sooner if you press Play, start another click & pad song (its fade-in rises to your level) or move the Pads fader yourself. It's also put back if the app quits.
   - Moving to a Live song fades the pad out first, then sets the song up.
   - Changing from one click & pad song to another while playing goes straight through: the new key's pad takes over on the next bar with no dip, and the volume isn't touched. Going on to a click & pad song with no key fades the pad out; going from one with no key to one with a key fades the new pad in.
   - Set the times in the gear menu under **Pad fade in / out**, in seconds. The default is 4 and 4, and 0 means no fade.

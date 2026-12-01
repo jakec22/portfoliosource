@@ -15,7 +15,7 @@ async function until(fn, ms = 15000) {
 
 test('pad fades', async (t) => {
   const live = await createFakeLive({ port: 14100, replyPort: 14101, tempo: 480, ...COUNT_IN_SET });
-  const bridge = new LiveBridge({ port: 14100, listenPort: 14101 });
+  const bridge = new LiveBridge({ port: 14100, listenPort: 14101, padTailMs: 1200 });
   await bridge.start();
   t.after(() => { bridge.stop(); live.close(); });
   const s = bridge.state;
@@ -59,8 +59,33 @@ test('pad fades', async (t) => {
     const v = padVols([...mid, ...ev()]);
     assert.ok(v.includes(0), 'faded all the way down');
     assert.ok(v.slice(0, v.indexOf(0) + 1).every((x, i, a) => i === 0 || x <= a[i - 1]), 'only goes down');
-    assert.ok(Math.abs(padsVolume() - 0.85) < 1e-6, 'Pads level restored after stopping');
+    assert.ok(padsVolume() < 1e-6, 'kept down just after Live stops, so a reverb or release tail isn’t brought back loud');
+    await wait(600);
+    assert.ok(padsVolume() < 1e-6, 'still down while the tail rings');
+    await until(() => Math.abs(padsVolume() - 0.85) < 1e-6, 2000);
     assert.strictEqual(s.pad.playing, false);
+  });
+
+  await t.test('stopped while the tail is held down: Play on a Live song puts the Pads level back first', async () => {
+    bridge.command({ type: 'play' });
+    await until(() => live.song.playingClips[1]);
+    await wait(800);
+    bridge.command({ type: 'stop' });
+    await until(() => !live.song.playing, 3000);
+    await wait(100);
+    assert.ok(padsVolume() < 1e-6);
+    bridge.command({ type: 'playSong', id: 'Glass Harbor' });
+    ev();
+    bridge.command({ type: 'play' });
+    await until(() => live.song.playing);
+    await wait(50);
+    const e = ev();
+    const up = e.findIndex((x) => x[0] === 'track' && x[1] === 'Pads' && x[2] === 'volume' && Math.abs(x[3] - 0.85) < 1e-6);
+    assert.ok(up >= 0, 'level put back as Play is pressed');
+    assert.ok(Math.abs(padsVolume() - 0.85) < 1e-6);
+    bridge.command({ type: 'stop' });
+    await until(() => !live.song.playing);
+    bridge.command({ type: 'playSong', id: pad.id });
   });
 
   await t.test('on to a Live song: the pad fades out first, then the song is set up', async () => {
@@ -72,7 +97,7 @@ test('pad fades', async (t) => {
     assert.ok(live.song.playing, 'still fading');
     await until(() => !live.song.playing && live.song.time === 104 && (s.songs[s.currentSong] || {}).title === 'Low Orbit', 4000);
     assert.strictEqual(s.pad, null);
-    assert.ok(Math.abs(padsVolume() - 0.85) < 1e-6);
+    await until(() => Math.abs(padsVolume() - 0.85) < 1e-6, 2500); // after the tail hold
   });
 
   await t.test('Play during the Stop fade-out: the same pad comes back up from where it got to', async () => {
