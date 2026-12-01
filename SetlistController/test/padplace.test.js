@@ -32,20 +32,31 @@ test('a click & pad song started at the wrong place is moved to the Click & Pad 
   await until(() => !live.song.playing);
   await wait(300);
 
+  const keys = live.song.tracks.findIndex((x) => x.name === 'Keys');
+  bridge.command({ type: 'setTrack', track: keys, mute: true }); // you muted Keys yourself
+  await until(() => s.mixer.tracks[keys].mute);
   bridge.command({ type: 'addPadSong', title: 'Interlude', bpm: 120, sigNum: 4, sigDen: 4, key: 'Eb' });
   bridge.command({ type: 'playSong', id: s.songs.find((x) => x.title === 'Interlude').id });
   bridge.command({ type: 'play' });
-  await until(() => live.song.playing);
+  await until(() => live.song.playing, 3000);
   assert.ok(live.song.time < area, 'this Live really did start back at the song (reproduces the problem)');
   const startedAt = Date.now();
-  await until(() => live.song.time >= area, 1000);
+  // Every moment Live plays outside the Click & Pad area, only Click and Pads can be heard.
+  const heard = new Set();
+  while (live.song.time < area && Date.now() - startedAt < 1000) {
+    live.song.tracks.forEach((x) => { if (!x.mute && x.name !== 'Click' && x.name !== 'Pads') heard.add(x.name); });
+    await wait(1);
+  }
+  assert.deepStrictEqual([...heard], [], 'no arrangement track audible before the Click & Pad area');
   const ms = Date.now() - startedAt;
   assert.ok(ms < 250, `moved to the Click & Pad area within ${ms} ms`);
   const into = (live.song.time - area) % 4;
   assert.ok(into < 1, `still near the start of a bar (${into.toFixed(2)} beats in)`);
-  assert.match(s.error.text, /instead of the Click & Pad locator/);
+  assert.match(s.lastAction.text, /Moved to Click & Pad/);
   await wait(500);
   assert.ok(live.song.time >= area, 'stays there');
+  const muted = live.song.tracks.filter((x) => x.mute).map((x) => x.name);
+  assert.deepStrictEqual(muted, ['Keys'], 'everything unmuted again, except the track you muted');
 });
 
 test('started in the right place: nothing is moved', async (t) => {
@@ -61,6 +72,7 @@ test('started in the right place: nothing is moved', async (t) => {
   await until(() => live.song.playing);
   await wait(800);
   assert.ok(live.song.time >= s.padRig.clickArea);
-  assert.ok(!(s.error && /instead of the Click & Pad/.test(s.error.text)));
+  assert.ok(!/Moved to Click & Pad/.test((s.lastAction || {}).text || ''));
+  assert.deepStrictEqual(live.song.tracks.filter((x) => x.mute).map((x) => x.name), [], 'all unmuted');
   assert.strictEqual(live.song.jumps.filter((j) => j.at === null && j.to > s.padRig.clickArea).length, 0, 'no correction sent');
 });

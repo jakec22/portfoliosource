@@ -1745,12 +1745,21 @@ class LiveBridge extends EventEmitter {
       if (!cur) return;
       const c = this._clickSlot(cur);
       const p = this._padSlot(cur, true);
+      // Mute the arrangement for the moment Live starts, in case it starts
+      // somewhere other than the Click & Pad area: only the click and pad clips
+      // can be heard until it's confirmed there. Tracks you muted stay muted.
+      const keep = [c !== null ? s.padRig.clickTrack : -1, p !== null ? s.padRig.track : -1];
+      this._padUnhush();
+      this.padHush = s.mixer.tracks.filter((t) => !t.mute && !keep.includes(t.index)).map((t) => t.index);
+      for (const i of this.padHush) this.send('/live/track/set/mute', [i, 1]);
+      clearTimeout(this.padHushTimer);
+      this.padHushTimer = setTimeout(() => this._padUnhush(), 3000); // never left muted
       if (c !== null) this.send('/live/clip_slot/fire', [s.padRig.clickTrack, c]);
       if (p !== null) this.send('/live/clip_slot/fire', [s.padRig.track, p]);
       this.padKey = p !== null ? keyRoot(cur.key) : null;
       if (p !== null && fading) this._whenPadStarts(p, () => this._rampPads(0, this.padHome, s.padFade.in));
       if (c === null && p === null) this.send('/live/song/start_playing');
-      this.padPlace = { until: Date.now() + 2500, last: null };
+      this.padPlace = { until: Date.now() + 2500, last: null, moved: false };
       setTimeout(() => { if (s.pad && s.pad.playing && !this.liveRunning) this.send('/live/song/start_playing'); }, 300);
     }, 120);
     s.pad = { id: song.id, playing: true, startBeat: s.padRig.clickArea, click: click === null ? 'metronome' : 'track' };
@@ -1766,17 +1775,27 @@ class LiveBridge extends EventEmitter {
   // position within the bar so the click stays on the beat.
   _checkPadPlace() {
     const s = this.state, p = this.padPlace, area = s.padRig.clickArea;
-    if (Date.now() > p.until || !s.pad || !s.pad.playing || area === null) { this.padPlace = null; return; }
+    if (Date.now() > p.until || !s.pad || !s.pad.playing || area === null) { this.padPlace = null; this._padUnhush(); return; }
     const moving = p.last !== null && s.time > p.last + 1e-6;
     p.last = s.time;
     if (!moving) return; // not running yet
-    if (s.time >= area - 0.01) { this.padPlace = null; return; } // in the right place
-    this.padPlace = null;
+    if (s.time >= area - 0.01) { this.padPlace = null; this._padUnhush(); return; } // in the right place: unmute
+    if (p.moved) return;
+    p.moved = true;
     const bar = this.barBeats();
     const into = ((s.time % bar) + bar) % bar;
     this.jumpInFlightUntil = Date.now() + 300;
     this.send('/live/song/set/current_song_time', [osc.f(area + into)]);
-    this._error(`Live started the click & pad song at beat ${s.time.toFixed(1)} instead of the Click & Pad locator, so it was moved there.`);
+    this._action(`Moved to Click & Pad (Live started at beat ${s.time.toFixed(1)}; your tracks were muted meanwhile)`);
+  }
+
+  // Unmute the tracks muted for the start of a click & pad song.
+  _padUnhush() {
+    clearTimeout(this.padHushTimer);
+    this.padHushTimer = null;
+    if (!this.padHush) return;
+    for (const i of this.padHush) this.send('/live/track/set/mute', [i, 0]);
+    this.padHush = null;
   }
 
   // Tempo and time signature; the click (a clip on the Click track for this

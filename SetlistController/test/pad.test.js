@@ -37,7 +37,8 @@ test('click & pad songs play through Live', async (t) => {
   await until(() => s.connected && s.songs.length === 3 && s.padRig.keys.length === 12 && s.padRig.meters.length === 3);
   assert.deepStrictEqual([s.padRig.clickTrack, s.padRig.track, s.padRig.clickArea, s.padRig.meters], [0, 1, 352, ['4/4', '6/8', '3/4']]);
   const title = () => s.songs[s.currentSong] && s.songs[s.currentSong].title;
-  const ev = () => live.song.events.splice(0);
+  // (the start's brief arrangement mutes are tested in padplace.test.js)
+  const ev = () => live.song.events.splice(0).filter((e) => !(e[0] === 'track' && e[2] === 'mute'));
   bridge.command({ type: 'setPadFade', in: 0, out: 0 }); // these tests check exact Live messages; fades are tested in padfade.test.js
 
   const clips = () => live.song.playingClips;
