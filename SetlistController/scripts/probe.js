@@ -102,6 +102,15 @@ sock.bind(Number(process.env.LISTEN_PORT || 11001), async () => {
     say(ok, `Mixer, track 1 "${names[0]}": ${ok ? `volume ${Number(got.volume).toFixed(2)}, pan ${Number(got.panning).toFixed(2)}, mute ${got.mute ? 'on' : 'off'}, solo ${got.solo ? 'on' : 'off'}` : `no reply for ${Object.keys(got).filter((k) => got[k] === undefined).join(', ')}`}`);
   }
 
+  // Arrangement clips: for "Only this song's tracks".
+  replies.length = 0;
+  send('/live/track/get/arrangement_clips/start_time', [0]);
+  send('/live/track/get/is_foldable', [0]);
+  await wait(400);
+  const ac = replies.find((x) => x.address === '/live/track/get/arrangement_clips/start_time');
+  const fo = replies.find((x) => x.address === '/live/track/get/is_foldable');
+  say(!!ac && !!fo, ac && fo ? `Arrangement clips: track 1 has ${ac.args.length - 1} (only this song's tracks will work)` : 'Arrangement clips not reported: this AbletonOSC is too old for "Only this song\'s tracks". Update AbletonOSC; until then nothing is muted and the mixer shows every track');
+
   // The master: only reachable with the add-on (npm run patch-abletonosc).
   replies.length = 0;
   send('/live/track/get/volume', ['master']);

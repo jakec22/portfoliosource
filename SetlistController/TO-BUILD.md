@@ -102,6 +102,11 @@ Decided: PCO Live **only displays**. It never advances, queues or stops anything
 - [x] **[code]** Master strip (pan, fader, meter), pinned at the right edge. It needs the AbletonOSC add-on.
 - [ ] **[you]** Run `npm run patch-abletonosc` on the Mac, restart Live, then `npm run probe`. It should say "Master track: volume …".
 - [ ] **[check]** The master fader and pan move Live's master, and its meter follows the output.
+- [x] **[code]** Only this song's tracks: the mixer shows the selected song's tracks (All tracks to see every one), and Live mutes tracks that neither this song nor the next one uses.
+- [ ] **[check]** `npm run probe` shows "Arrangement clips: …" for track 1. If it says your AbletonOSC can't report them, update AbletonOSC.
+- [ ] **[check]** For each song, the mixer shows the right tracks. Any track missing that the song needs (a group, a live input, a track whose clip starts before the song's count-in) is a bug to report.
+- [ ] **[check]** Play a song into the next one ("Play into next song"): the next song's tracks are unmuted before it starts, and nothing is cut at the change.
+- [ ] **[check]** Quit the app with Ctrl-C: every track it muted is unmuted in Live. Check this before saving the set.
 - [ ] **[code]** Next, if wanted: stereo (left/right) meters, return tracks, hiding tracks you don't mix (Click, Pads), and per-device mixes.
 
 ## 7. A Live set per service

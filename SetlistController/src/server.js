@@ -169,6 +169,11 @@ const server = http.createServer((req, res) => {
   }
 });
 
+// Quitting (Ctrl-C): put back anything the app changed in Live (muted tracks, the Pads fader) first.
+for (const sig of ['SIGINT', 'SIGTERM']) {
+  process.on(sig, () => { bridge.stop(); setTimeout(() => process.exit(0), 300); });
+}
+
 bridge.start().then(() => {
   pcoLive.start();
   server.listen(HTTP_PORT, '0.0.0.0', () => {

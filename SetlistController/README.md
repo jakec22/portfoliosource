@@ -166,6 +166,14 @@ Faders and pan move relative to where you touch, so a tap never makes them jump.
 - Re-run it after updating AbletonOSC. `npm run probe` tells you whether the master is reachable.
 - Without the add-on, the master strip shows how to turn it on and everything else works as normal. The app always asks for the master by name, never as track −1, which older AbletonOSC would treat as your last track.
 
+**Only this song's tracks:** the app reads where each track has clips in the arrangement and works out which tracks each song uses.
+- **Mixer:** shows just the selected song's tracks, with "6 of 12 tracks · Song name" at the top. **All tracks** (top right) shows every track again.
+- **In Live:** tracks that neither the current song nor the next one (or a queued song, or one you're jumping to) uses are muted, and unmuted again before a song that needs them starts. A click & pad song keeps only Click, Pads and Cues. Turn this off in the gear menu with **Only this song's tracks**; the mixer still filters.
+- **Counts as used:** a track with an arrangement clip anywhere inside the song (count-in included), a group holding one, the Click, Pads and Cues tracks, and any track with no arrangement clips at all, such as a live input or an instrument you play. Those are never muted.
+- **Never touched:** a track you muted yourself stays muted, and one you unmute (in the app or in Live) stays unmuted until the song changes. Quitting the app (Ctrl-C) unmutes everything it muted.
+- **Edits:** it rereads the arrangement every 10 seconds, so clips you add or move are picked up.
+- It needs an AbletonOSC that can report arrangement clips. If yours can't, nothing is muted and the mixer shows every track. `npm run probe` tells you which.
+
 **Lock** (top right of the Mixer) stops the mixer responding to touches, so a stray hand on stage can't move anything.
 
 Changes go to Live straight away. Changes made in Live show up in the Mixer within about a second: Live reports them as they happen, and the app also checks every track once a second while the Mixer is open (every 10 seconds otherwise). Faders show position, not dB, because AbletonOSC reports the fader position rather than Live's dB reading. Meters use Live's own meter scale (0 to 1), read about 10 times a second, and only while someone has the Mixer open. Levels are sent separately from everything else, so phones on Wi-Fi aren't sent the whole app state ten times a second.

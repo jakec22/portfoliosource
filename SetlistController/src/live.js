@@ -60,6 +60,12 @@ class LiveBridge extends EventEmitter {
     this.clickCue = null; // cue index of the Click & Pad locator
     this.padSettleUntil = 0; // ignore transport flicker while starting a click & pad song
     this.mixHold = {}; // 'track:prop' -> ms; ignore Live's echo while a fader is being moved
+    // Only this song's tracks: each track's arrangement clips and group info from Live.
+    this.arr = {}; // track index -> { starts, lens, foldable, grouped }
+    this.songTracksCache = {}; // song id -> Set of track indices, or null (unknown)
+    this.autoMuted = new Set(); // tracks this app muted because the song doesn't use them
+    this.activeKey = '';
+    this.extraActive = null; // { songId, until }: a song being jumped to (its tracks are unmuted first)
     this.mixerOpenUntil = 0; // someone has the Mixer tab open: check more often
     this.meters = []; // track index -> output level 0–1 (Live's meter scale), sent as 'meters' events
     this.masterMeter = 0;
@@ -141,6 +147,7 @@ class LiveBridge extends EventEmitter {
           if (this.state.padRig.clickTrack !== null) this.send('/live/track/get/clips/name', [this.state.padRig.clickTrack]);
           if (this.state.cues.track !== null) this.send('/live/track/get/clips/name', [this.state.cues.track]);
         });
+        every(10000, () => this._pollArrangement()); // you may edit the arrangement
         every(1000, () => this.send(GET('metronome')));
         // Level meters: only while the Mixer is open. Ask for every track's level,
         // then send out the last readings (one small 'meters' event, not the whole state).
@@ -169,11 +176,17 @@ class LiveBridge extends EventEmitter {
   }
 
   stop() {
+    if (this.closed) return;
+    const tidy = this.padRestoreTimer || this.autoMuted.size;
     if (this.padRestoreTimer) this._restorePadVol(); // never leave the Pads fader down
+    for (const i of [...this.autoMuted]) this._autoMute(i, false); // never leave tracks muted
     this.closed = true;
     this.timers.forEach(clearInterval);
     this.timers = [];
-    if (this.sock) this.sock.close();
+    clearTimeout(this.arrTimer);
+    const sock = this.sock;
+    // give those last messages a moment to go out
+    if (sock) setTimeout(() => { try { sock.close(); } catch { /* already closed */ } }, tidy ? 150 : 0);
   }
 
   send(address, args = []) {
@@ -270,6 +283,22 @@ class LiveBridge extends EventEmitter {
         if (args[0] === 'master') this.masterMeter = Math.max(0, Math.min(1, Number(args[1]) || 0));
         else if (typeof args[0] === 'number') this.meters[args[0]] = Math.max(0, Math.min(1, Number(args[1]) || 0));
         return; // no state change: sent separately as 'meters'
+      case '/live/track/get/arrangement_clips/start_time':
+      case '/live/track/get/arrangement_clips/length': {
+        if (typeof args[0] !== 'number') return;
+        const a = (this.arr[args[0]] = this.arr[args[0]] || {});
+        a[address.endsWith('start_time') ? 'starts' : 'lens'] = args.slice(1).map(Number);
+        this._arrChanged();
+        return;
+      }
+      case '/live/track/get/is_foldable':
+      case '/live/track/get/is_grouped': {
+        if (typeof args[0] !== 'number') return;
+        const a = (this.arr[args[0]] = this.arr[args[0]] || {});
+        a[address.endsWith('foldable') ? 'foldable' : 'grouped'] = !!args[1];
+        this._arrChanged();
+        return;
+      }
       case '/live/track/get/playing_slot_index':
         if (args[0] === s.padRig.track) this.padPlayingSlot = args[1];
         return;
@@ -292,6 +321,7 @@ class LiveBridge extends EventEmitter {
         const prop = { volume: 'volume', panning: 'pan', mute: 'mute', solo: 'solo', color: 'color' }[address.split('/').pop()];
         if (!t || (this.mixHold[`${args[0]}:${prop}`] || 0) > Date.now()) break;
         const val = prop === 'mute' || prop === 'solo' ? !!args[1] : Number(args[1]);
+        if (prop === 'mute' && !val && this.autoMuted.has(args[0])) this.autoMuted.delete(args[0]); // you unmuted it in Live
         if (prop === 'volume' && args[0] === s.padRig.track && this.padRestoreTimer && Date.now() - this.padVolSetAt > 1000 && Math.abs(val - (this.lastPadVol || 0)) > 0.02) {
           // moved in Live while the pad's tail was held down: that's your level now
           clearTimeout(this.padRestoreTimer);
@@ -371,6 +401,8 @@ class LiveBridge extends EventEmitter {
     s.targetEnd = activeSetlist(this.setlist).targetEnd;
     s.liveTemplate = this.setlist.liveTemplate || null;
     s.padFade = this.setlist.padFade || { in: 4, out: 4 };
+    s.muteUnused = this.setlist.muteUnused !== false;
+    this.activeKey = '';
     s.liveSet = activeSetlist(this.setlist).liveSet || null;
     const plan = activeSetlist(this.setlist).plan;
     s.plan = plan ? { serviceTypeId: plan.serviceTypeId, planId: plan.planId, title: plan.title, dates: plan.dates, dividers: plan.dividers, missing: plan.missing } : null;
@@ -444,6 +476,123 @@ class LiveBridge extends EventEmitter {
     };
     this._listenMixer();
     this._pollMixer(true);
+    // Track numbers may have moved: follow the tracks this app muted by name.
+    const mutedNames = [...this.autoMuted].map((i) => old[i] && old[i].name).filter(Boolean);
+    this.autoMuted = new Set(mutedNames.map((n) => names.indexOf(n)).filter((i) => i >= 0));
+    this.arr = {};
+    this._pollArrangement();
+  }
+
+  // ---- only this song's tracks ----
+  // A song uses a track when the track has an arrangement clip inside the song
+  // (count-in included), or it's a group holding such a track. Always used:
+  // Click, Pads and Cues, and tracks with no arrangement clips at all (live
+  // inputs, instruments you play). A click & pad song uses only Click, Pads, Cues.
+
+  _pollArrangement() {
+    for (const t of this.state.mixer.tracks) {
+      for (const p of ['arrangement_clips/start_time', 'arrangement_clips/length', 'is_foldable', 'is_grouped']) this.send(`/live/track/get/${p}`, [t.index]);
+    }
+  }
+
+  _arrChanged() {
+    if (this.arrTimer) return;
+    this.arrTimer = setTimeout(() => {
+      this.arrTimer = null;
+      this.songTracksCache = {};
+      this.activeKey = '';
+      this._updateActive();
+      this._changed();
+    }, 60);
+  }
+
+  // Set of track indices `song` uses, or null when Live hasn't said (an older AbletonOSC).
+  _songTracks(song) {
+    if (!song) return null;
+    if (song.id in this.songTracksCache) return this.songTracksCache[song.id];
+    const s = this.state;
+    const tracks = s.mixer.tracks;
+    const fixed = [s.padRig.clickTrack, s.padRig.track, s.cues.track].filter((i) => i !== null && i !== undefined);
+    let used = null;
+    const known = tracks.length && tracks.every((t) => { const a = this.arr[t.index]; return a && a.starts && a.lens; });
+    if (known) {
+      used = new Set(fixed);
+      for (const t of tracks) {
+        const a = this.arr[t.index];
+        if (a.foldable === undefined) { used.add(t.index); continue; } // not sure it isn't a group
+        if (a.foldable) continue; // a group goes by what's inside it (below)
+        if (!a.starts.length) { used.add(t.index); continue; } // no arrangement clips anywhere: never muted
+        if (song.kind === 'pad') continue; // a click & pad song plays nothing from the arrangement
+        if (a.starts.some((st, k) => st < song.end - 0.01 && st + (a.lens[k] || 0) > song.start + 0.01)) used.add(t.index);
+      }
+      // A group is used when anything inside it is: its members follow it.
+      for (const t of tracks) {
+        if (!this.arr[t.index].foldable) continue;
+        for (let j = t.index + 1; j < tracks.length && this.arr[j] && this.arr[j].grouped; j++) {
+          if (used.has(j) && !this.arr[j].foldable) { used.add(t.index); break; }
+        }
+      }
+    }
+    this.songTracksCache[song.id] = used;
+    return used;
+  }
+
+  _songAtCue(cue) {
+    const s = this.state;
+    const sec = s.sections.find((x) => x.cue === cue);
+    return sec && sec.songId ? s.songs.find((x) => x.id === sec.songId) : null;
+  }
+
+  // Which tracks to show in the mixer, and which to mute in Live.
+  _updateActive() {
+    const s = this.state;
+    const cur = s.songs[s.currentSong];
+    const shownSet = this._songTracks(cur || s.songs[s.nextSong]);
+    const shown = shownSet ? [...shownSet].sort((a, b) => a - b) : null;
+    // Tracks that must be able to sound: the song playing, the one after it,
+    // whatever's queued, and a song being jumped to.
+    if (this.extraActive && (Date.now() > this.extraActive.until || (cur && cur.id === this.extraActive.songId))) this.extraActive = null;
+    const queuedSong = s.queued ? (s.queued.pad ? s.songs.find((x) => x.id === s.queued.pad) : s.sections[s.queued.index] && s.songs.find((x) => x.id === s.sections[s.queued.index].songId)) : null;
+    const extra = this.extraActive && s.songs.find((x) => x.id === this.extraActive.songId);
+    const need = [cur, s.songs[s.nextSong], queuedSong, extra].filter(Boolean);
+    let used = need.length ? new Set() : null;
+    for (const song of need) {
+      const u = this._songTracks(song);
+      if (!u) { used = null; break; }
+      u.forEach((i) => used.add(i));
+    }
+    if (!s.muteUnused) used = null;
+    const key = JSON.stringify([shown, used && [...used].sort((a, b) => a - b), s.mixer.tracks.length]);
+    if (key === this.activeKey) return;
+    this.activeKey = key;
+    s.mixer = { ...s.mixer, shown, song: shown && (cur || s.songs[s.nextSong]) ? (cur || s.songs[s.nextSong]).title : null };
+    this._applyMutes(used);
+  }
+
+  // Mute what isn't used; unmute what this app muted once it's needed. Tracks
+  // you muted are never touched, and one you unmute stays unmuted.
+  _applyMutes(used) {
+    const s = this.state;
+    const hush = this.padHush || [];
+    for (const t of s.mixer.tracks) {
+      const i = t.index;
+      const want = !!used && !used.has(i);
+      if (want && !this.autoMuted.has(i)) {
+        if (t.mute && !hush.includes(i)) continue; // you muted it
+        this._autoMute(i, true);
+        if (hush.includes(i)) this.padHush = hush.filter((x) => x !== i); // stays muted after the start
+      } else if (!want && this.autoMuted.has(i)) {
+        this._autoMute(i, false);
+      }
+    }
+  }
+
+  _autoMute(i, on) {
+    const s = this.state;
+    if (on) this.autoMuted.add(i); else this.autoMuted.delete(i);
+    this.send('/live/track/set/mute', [i, on ? 1 : 0]);
+    this.mixHold[`${i}:mute`] = Date.now() + 700;
+    if (s.mixer.tracks[i]) s.mixer.tracks[i] = { ...s.mixer.tracks[i], mute: on };
   }
 
   // Ask Live to report changes to each track's mixer as they happen.
@@ -646,6 +795,7 @@ class LiveBridge extends EventEmitter {
       s.songs.forEach((x, j) => { if (!x.skip && x.start >= s.time - 1e-6 && x.start < best) { best = x.start; s.nextSong = j; } });
       if (s.nextSong < 0) s.nextSong = s.songs.findIndex((x) => !x.skip);
     }
+    this._updateActive();
   }
 
   // ---- end of song ------------------------------------------------------
@@ -850,7 +1000,7 @@ class LiveBridge extends EventEmitter {
     clearTimeout(this.padHushTimer);
     this.padHushTimer = null;
     if (!this.padHush) return;
-    for (const i of this.padHush) this.send('/live/track/set/mute', [i, 0]);
+    for (const i of this.padHush) if (!this.autoMuted.has(i)) this.send('/live/track/set/mute', [i, 0]);
     this.padHush = null;
   }
 
@@ -1143,6 +1293,8 @@ class LiveBridge extends EventEmitter {
     const s = this.state;
     const q = this.quantBeats() || 0;
     this.jumpInFlightUntil = Date.now() + ((q * 60) / s.tempo) * 1000 + 300;
+    const to = this._songAtCue(args[0]);
+    if (to) { this.extraActive = { songId: to.id, until: Date.now() + ((q * 60) / s.tempo) * 1000 + 3000 }; this._updateActive(); }
     this.send('/live/song/cue_point/jump', args);
   }
 
@@ -1483,6 +1635,7 @@ class LiveBridge extends EventEmitter {
         }
         if (cmd.mute !== undefined) {
           next.mute = !!cmd.mute;
+          this.autoMuted.delete(t.index); // your choice now
           this.send('/live/track/set/mute', [t.index, next.mute ? 1 : 0]);
           hold('mute');
         }
@@ -1499,6 +1652,9 @@ class LiveBridge extends EventEmitter {
         s.cues = { ...s.cues, on: !!cmd.on, next: null };
         if (!cmd.on && s.cues.track !== null) this.send('/live/track/stop_all_clips', [s.cues.track]);
         this.cueArmed = null;
+        break;
+      case 'muteUnused': // { on }: mute the tracks a song doesn't use
+        this._editDoc((doc) => { doc.muteUnused = !!cmd.on; });
         break;
       case 'setPadFade': // { in, out } seconds
         this._editDoc((doc) => { doc.padFade = { in: cmd.in ?? doc.padFade.in, out: cmd.out ?? doc.padFade.out }; });

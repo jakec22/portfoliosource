@@ -19,6 +19,25 @@ const DEMO_SET = {
 
 // The same set laid out the way most live rigs are: a one-bar count-in locator
 // (no title) before each song's first titled locator. Used by the demo.
+// Which arrangement clips each track has (beats: [start, length]), for "only this
+// song's tracks". Electric Guitar sits out Low Orbit, BGVs are only in Paper
+// Lanterns, Acoustic has no arrangement clips at all (like a live input), and
+// Band is a group holding Drums and Bass.
+const COUNT_IN_ARRANGEMENT = {
+  groups: { Band: ['Drums', 'Bass'] },
+  clips: {
+    Click: [[0, 348]],
+    Drums: [[0, 100], [104, 132], [240, 100]],
+    Bass: [[4, 96], [108, 128], [244, 96]],
+    Keys: [[0, 348]],
+    'Electric Guitar': [[4, 96], [244, 96]],
+    Acoustic: [],
+    Vocals: [[20, 80], [124, 112], [260, 80]],
+    BGVs: [[292, 48]],
+    Tracks: [[0, 348]],
+  },
+};
+
 const COUNT_IN_SET = {
   cues: [
     ['Count In', 0], ['Glass Harbor: Intro', 4], ['Verse', 20], ['Chorus', 52], ['Outro', 84], ['END', 100],
@@ -34,7 +53,7 @@ const COUNT_IN_SET = {
 // Without it, requests for track "master" get no reply, like real AbletonOSC.
 // cuesTrack: add a "Cues" MIDI track (true, or an array of the clip names already on it); cue clips the bridge writes there are
 // recorded in song.cuesPlayed when Live would start them.
-function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 4, log = false, cues = DEMO_SET.cues, songLength = DEMO_SET.songLength, ignoreSetTime = false, masterAddon = true, cuesTrack = false, launchFromLastStart = false } = {}) {
+function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 4, log = false, cues = DEMO_SET.cues, songLength = DEMO_SET.songLength, ignoreSetTime = false, masterAddon = true, cuesTrack = false, launchFromLastStart = false, arrangement = null } = {}) {
   const song = {
     playing: false,
     time: 0,
@@ -68,7 +87,13 @@ function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 
       { name: 'Tracks', color: 0x10a4ee },
       // The Cues track holds one clip of its own (a static cue track) in slot 0, to prove it's left alone.
       ...(cuesTrack ? [{ name: 'Cues', color: 0xd4d4d0, clips: Array.isArray(cuesTrack) ? cuesTrack : ['Static cues'] }] : []),
-    ].map((t) => ({ clips: [], volume: 0.85, panning: 0, mute: 0, solo: 0, ...t })),
+    ].map((t) => ({ clips: [], volume: 0.85, panning: 0, mute: 0, solo: 0, ...t }))
+      // arrangement: put group tracks in, just before their members
+      .flatMap((t) => {
+        const g = arrangement && Object.entries(arrangement.groups || {}).find(([, m]) => m[0] === t.name);
+        return g ? [{ name: g[0], color: 0x9a9a9a, clips: [], volume: 0.85, panning: 0, mute: 0, solo: 0, foldable: true }, t] : [t];
+      })
+      .map((t) => ({ ...t, grouped: !!(arrangement && Object.values(arrangement.groups || {}).some((m) => m.includes(t.name))) })),
     listening: new Set(), // 'track:prop'
     slotClips: {}, // 'track:slot' -> { notes, looping, endMarker, launchQuant } (clips the bridge creates)
     pendingClips: {}, // track -> { slot, at } waiting for the next bar line
@@ -184,6 +209,17 @@ function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 
         reply(address, [args[0], p && song.playing && song.time >= p.at - 1e-9 ? p.slot : -1]);
         continue;
       }
+      // Arrangement clips and groups: only with `arrangement` (like an AbletonOSC that has them).
+      const ac = address.match(/^\/live\/track\/get\/(arrangement_clips\/start_time|arrangement_clips\/length|is_foldable|is_grouped)$/);
+      if (ac) {
+        const t = song.tracks[args[0]];
+        if (!arrangement || !t) continue;
+        const clips = (arrangement.clips || {})[t.name] || [];
+        if (ac[1] === 'is_foldable') reply(address, [args[0], t.foldable ? 1 : 0]);
+        else if (ac[1] === 'is_grouped') reply(address, [args[0], t.grouped ? 1 : 0]);
+        else reply(address, [args[0], ...clips.map((c) => osc.f(ac[1].endsWith('start_time') ? c[0] : c[1]))]);
+        continue;
+      }
       if (address === '/live/track/get/output_meter_level') {
         const t = trackOf(args[0]);
         if (t) reply(address, [args[0], osc.f(meterOf(args[0]))]);
@@ -294,8 +330,8 @@ function createFakeLive({ port = 11000, replyPort = 11001, tempo = 120, quant = 
   })));
 }
 
-module.exports = { createFakeLive, DEMO_SET, COUNT_IN_SET };
+module.exports = { createFakeLive, DEMO_SET, COUNT_IN_SET, COUNT_IN_ARRANGEMENT };
 
 if (require.main === module) {
-  createFakeLive({ log: true, masterAddon: process.env.MASTER_ADDON !== '0', cuesTrack: true, ...COUNT_IN_SET }).then(() => console.log('Fake Live listening on UDP 11000 (3 songs with count-ins, 120 BPM, 1 bar quantization)'));
+  createFakeLive({ log: true, masterAddon: process.env.MASTER_ADDON !== '0', cuesTrack: true, arrangement: COUNT_IN_ARRANGEMENT, ...COUNT_IN_SET }).then(() => console.log('Fake Live listening on UDP 11000 (3 songs with count-ins, 120 BPM, 1 bar quantization)'));
 }
